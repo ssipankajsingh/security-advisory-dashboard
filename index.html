@@ -16,6 +16,8 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon192.png"/>
 <link rel="icon" type="image/png" sizes="512x512" href="icons/icon512.png"/>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
@@ -2277,6 +2279,7 @@ function Dashboard({onLogout}){
       {id:"cvesearch",label:"CVE Search (NVD)",icon:"🔍",badge:0},
       {id:"feedhealth",label:"Feed Health Monitor",icon:"🩺",badge:0},
       {id:"heatmap",label:"CVE Heatmap",icon:"🗓️",badge:0},
+      {id:"threatmap",label:"Global Threat Map",icon:"🌍",badge:0},
       {id:"weekly",label:"Weekly Report",icon:"📊",badge:0},
       {id:"archive",label:"Advisory Archive",icon:"🗄️",badge:0},
       {id:"savedsearches",label:"Saved Searches",icon:"🔖",badge:0},
@@ -2747,6 +2750,189 @@ function Dashboard({onLogout}){
 
 
   // ── CVE HEATMAP ──────────────────────────────────────────────────────────────
+  // ── Global Threat Map: places advisories on a world map by countries named in their text ──
+  const TM_COUNTRIES=[
+    ["United States",39,-98,"North America",["United States","U.S.","USA","American"]],
+    ["Canada",56,-106,"North America",["Canada","Canadian"]],
+    ["Mexico",23,-102,"North America",["Mexico","Mexican"]],
+    ["Brazil",-10,-52,"South America",["Brazil","Brazilian"]],
+    ["Argentina",-34,-64,"South America",["Argentina"]],
+    ["Chile",-33,-71,"South America",["Chile"]],
+    ["Colombia",4,-72,"South America",["Colombia"]],
+    ["Peru",-9,-75,"South America",["Peru"]],
+    ["United Kingdom",54,-2,"Europe",["United Kingdom","U.K.","UK","Britain","British"]],
+    ["Ireland",53,-8,"Europe",["Ireland","Irish"]],
+    ["France",46,2,"Europe",["France","French"]],
+    ["Germany",51,10,"Europe",["Germany","German"]],
+    ["Netherlands",52,5,"Europe",["Netherlands","Dutch"]],
+    ["Belgium",50.6,4.6,"Europe",["Belgium","Belgian"]],
+    ["Spain",40,-4,"Europe",["Spain","Spanish"]],
+    ["Portugal",39.5,-8,"Europe",["Portugal","Portuguese"]],
+    ["Italy",42.8,12.5,"Europe",["Italy","Italian"]],
+    ["Switzerland",46.8,8.2,"Europe",["Switzerland","Swiss"]],
+    ["Austria",47.5,14.5,"Europe",["Austria","Austrian"]],
+    ["Poland",52,19,"Europe",["Poland","Polish"]],
+    ["Czechia",49.8,15.5,"Europe",["Czechia","Czech Republic"]],
+    ["Hungary",47,19.5,"Europe",["Hungary","Hungarian"]],
+    ["Romania",46,25,"Europe",["Romania","Romanian"]],
+    ["Bulgaria",42.7,25.5,"Europe",["Bulgaria"]],
+    ["Greece",39,22,"Europe",["Greece","Greek"]],
+    ["Ukraine",49,32,"Europe",["Ukraine","Ukrainian"]],
+    ["Russia",60,90,"Europe",["Russia","Russian"]],
+    ["Belarus",53.7,27.9,"Europe",["Belarus"]],
+    ["Sweden",62,15,"Europe",["Sweden","Swedish"]],
+    ["Norway",61,9,"Europe",["Norway","Norwegian"]],
+    ["Finland",64,26,"Europe",["Finland","Finnish"]],
+    ["Denmark",56,10,"Europe",["Denmark","Danish"]],
+    ["Estonia",58.6,25,"Europe",["Estonia"]],
+    ["Turkey",39,35,"Middle East",["Turkey","Türkiye","Turkish"]],
+    ["Israel",31.5,35,"Middle East",["Israel","Israeli"]],
+    ["Iran",32,53,"Middle East",["Iran","Iranian"]],
+    ["Iraq",33,44,"Middle East",["Iraq"]],
+    ["Syria",35,38,"Middle East",["Syria"]],
+    ["Lebanon",33.9,35.9,"Middle East",["Lebanon"]],
+    ["Yemen",15.5,48,"Middle East",["Yemen"]],
+    ["Saudi Arabia",24,45,"Middle East",["Saudi Arabia","Saudi"]],
+    ["UAE",24,54,"Middle East",["United Arab Emirates","UAE"]],
+    ["Qatar",25.3,51.2,"Middle East",["Qatar"]],
+    ["Egypt",26,30,"Africa",["Egypt","Egyptian"]],
+    ["Nigeria",9,8,"Africa",["Nigeria","Nigerian"]],
+    ["South Africa",-29,24,"Africa",["South Africa"]],
+    ["Kenya",0,38,"Africa",["Kenya"]],
+    ["Morocco",32,-6,"Africa",["Morocco"]],
+    ["Ethiopia",9,40,"Africa",["Ethiopia"]],
+    ["India",21,78,"Asia",["India","Indian"]],
+    ["Pakistan",30,70,"Asia",["Pakistan"]],
+    ["Bangladesh",24,90,"Asia",["Bangladesh"]],
+    ["Sri Lanka",7.8,80.7,"Asia",["Sri Lanka"]],
+    ["Afghanistan",33,65,"Asia",["Afghanistan"]],
+    ["Kazakhstan",48,68,"Asia",["Kazakhstan"]],
+    ["China",35,103,"Asia",["China","Chinese","PRC"]],
+    ["Hong Kong",22.3,114.2,"Asia",["Hong Kong"]],
+    ["Taiwan",23.7,121,"Asia",["Taiwan","Taiwanese"]],
+    ["Japan",36,138,"Asia",["Japan","Japanese"]],
+    ["South Korea",36.5,128,"Asia",["South Korea","South Korean","Republic of Korea"]],
+    ["North Korea",40,127,"Asia",["North Korea","North Korean","DPRK"]],
+    ["Vietnam",16,108,"Asia",["Vietnam","Vietnamese"]],
+    ["Thailand",15,101,"Asia",["Thailand"]],
+    ["Malaysia",4,102,"Asia",["Malaysia"]],
+    ["Singapore",1.35,103.8,"Asia",["Singapore"]],
+    ["Indonesia",-2,118,"Asia",["Indonesia"]],
+    ["Philippines",12,122,"Asia",["Philippines"]],
+    ["Australia",-25,134,"Oceania",["Australia","Australian"]],
+    ["New Zealand",-41,174,"Oceania",["New Zealand"]],
+  ];
+  // Threat-actor names that point to a country of origin (attribution as reported by vendors)
+  const TM_ACTORS=[
+    ["Russia",/\b(APT28|APT29|Fancy Bear|Cozy Bear|Sandworm|Turla|Gamaredon|Midnight Blizzard|Forest Blizzard|Star Blizzard)\b/i],
+    ["China",/\b(APT41|APT40|APT31|APT10|Volt Typhoon|Salt Typhoon|Flax Typhoon|Silk Typhoon|Mustang Panda|Winnti|UNC3886)\b/i],
+    ["Iran",/\b(MuddyWater|OilRig|APT33|APT34|APT35|Charming Kitten|CyberAv3ngers|Peach Sandstorm|Mint Sandstorm)\b/i],
+    ["North Korea",/\b(Lazarus|Kimsuky|APT37|APT38|Andariel|Famous Chollima|Diamond Sleet|Sapphire Sleet)\b/i],
+  ];
+  const TM_BYNAME=Object.fromEntries(TM_COUNTRIES.map(c=>[c[0],c]));
+  const TM_RX=TM_COUNTRIES.map(c=>[c[0],new RegExp("(?<![A-Za-z])("+c[4].map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|")+")(?![A-Za-z])",c[0]==="United States"||c[0]==="United Kingdom"||c[0]==="UAE"?"":"i")]);
+  const TM_SEV_RANK={Critical:4,High:3,Medium:2,Low:1};
+  const TM_SEV_COLOR={Critical:"#dc2626",High:"#ea580c",Medium:"#ca8a04",Low:"#2563eb"};
+  function tmCountries(a){
+    const text=((a.title||"")+" . "+(a.summary||"")).slice(0,1500);
+    const out=new Set();
+    TM_RX.forEach(([name,rx])=>{if(rx.test(text))out.add(name);});
+    TM_ACTORS.forEach(([name,rx])=>{if(rx.test(text))out.add(name);});
+    return [...out];
+  }
+
+  function ThreatMapPanel({advisories}){
+    const [sev,setSev]=useState("All");
+    const [region,setRegion]=useState("All");
+    const [sel,setSel]=useState(null);
+    const [zeroOnly,setZeroOnly]=useState(false);
+    const mapEl=useRef(null);const mapRef=useRef(null);const layerRef=useRef(null);
+
+    // Tag every advisory with the countries its text names (computed once per data load)
+    const tagged=useMemo(()=>advisories.map(a=>({a,cs:tmCountries(a)})).filter(x=>x.cs.length),[advisories]);
+    const perCountry=useMemo(()=>{
+      const m={};
+      tagged.forEach(({a,cs})=>{
+        if(sev!=="All"&&a.severity!==sev)return;
+        if(zeroOnly&&!a.zeroDay&&!a.isKev)return;
+        cs.forEach(n=>{
+          const c=TM_BYNAME[n];if(!c)return;
+          if(region!=="All"&&c[3]!==region)return;
+          const e=m[n]||(m[n]={name:n,region:c[3],lat:c[1],lon:c[2],items:[],top:0,counts:{Critical:0,High:0,Medium:0,Low:0}});
+          e.items.push(a);
+          const r=TM_SEV_RANK[a.severity]||0;if(r>e.top)e.top=r;
+          if(e.counts[a.severity]!==undefined)e.counts[a.severity]++;
+        });
+      });
+      return m;
+    },[tagged,sev,region,zeroOnly]);
+    const rows=Object.values(perCountry).sort((x,y)=>y.items.length-x.items.length);
+    const topColor=r=>TM_SEV_COLOR[["","Low","Medium","High","Critical"][r]]||"#888";
+
+    // Draw map
+    useEffect(()=>{
+      const L=window.L;if(!L||!mapEl.current)return;
+      if(!mapRef.current){
+        mapRef.current=L.map(mapEl.current,{worldCopyJump:true,minZoom:1.5}).setView([25,10],2);
+        L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{attribution:"&copy; OpenStreetMap contributors &copy; CARTO",maxZoom:7}).addTo(mapRef.current);
+        layerRef.current=L.layerGroup().addTo(mapRef.current);
+      }
+      layerRef.current.clearLayers();
+      rows.forEach(r=>{
+        const mk=L.circleMarker([r.lat,r.lon],{radius:6+Math.min(26,Math.sqrt(r.items.length)*3),color:topColor(r.top),fillColor:topColor(r.top),fillOpacity:0.45,weight:2});
+        mk.bindTooltip(r.name+": "+r.items.length+" advisories ("+r.counts.Critical+" critical, "+r.counts.High+" high)");
+        mk.on("click",()=>setSel(r.name));
+        mk.addTo(layerRef.current);
+      });
+    },[rows]);
+    useEffect(()=>()=>{if(mapRef.current){mapRef.current.remove();mapRef.current=null;}},[]);
+
+    const selRow=sel?perCountry[sel]:null;
+    const chip=(label,val,cur,set)=>(<button key={val} className={"btn"+(cur===val?" btn-primary":"")} style={{fontSize:11,padding:"3px 10px"}} onClick={()=>set(val)}>{label}</button>);
+    return(
+      <div className="heatmap-panel">
+        <div style={{padding:"12px 20px",background:"#fff",borderBottom:"1px solid #e8e8e8",flexShrink:0}}>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:4}}>🌍 Global Threat Map</div>
+          <div style={{fontSize:11,color:"#888",marginBottom:8}}>Advisories placed by countries named in their text or by reported threat-actor origin. {tagged.length} of {advisories.length} advisories name a country; the rest are not placed. This shows who is mentioned, not where attacks come from.</div>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+            {["All","Critical","High","Medium","Low"].map(s=>chip(s,s,sev,setSev))}
+            <span style={{width:10}}/>
+            <select value={region} onChange={e=>setRegion(e.target.value)} style={{fontSize:11,padding:"3px 6px"}}>
+              {["All","North America","South America","Europe","Middle East","Africa","Asia","Oceania"].map(r=><option key={r} value={r}>{r==="All"?"All regions":r}</option>)}
+            </select>
+            <label style={{fontSize:11,display:"flex",gap:4,alignItems:"center"}}><input type="checkbox" checked={zeroOnly} onChange={e=>setZeroOnly(e.target.checked)}/>Zero-day / KEV only</label>
+          </div>
+        </div>
+        <div className="heatmap-scroll">
+          {!window.L&&<div style={{padding:10,fontSize:12,color:"#b91c1c"}}>Map library could not load. The country table below still works.</div>}
+          <div ref={mapEl} style={{height:420,borderRadius:8,border:"1px solid #e5e5e5",marginBottom:12}}/>
+          <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+            <div style={{flex:"1 1 280px",minWidth:260}}>
+              <div style={{fontWeight:600,fontSize:12,marginBottom:6}}>Top countries ({rows.length})</div>
+              {rows.slice(0,25).map(r=>(
+                <div key={r.name} onClick={()=>setSel(r.name)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"5px 8px",cursor:"pointer",borderRadius:4,background:sel===r.name?"#eef2ff":"transparent",fontSize:12}}>
+                  <span><span style={{display:"inline-block",width:9,height:9,borderRadius:5,background:topColor(r.top),marginRight:6}}/>{r.name} <span style={{color:"#aaa"}}>· {r.region}</span></span>
+                  <span style={{fontWeight:600}}>{r.items.length}</span>
+                </div>
+              ))}
+              {rows.length===0&&<div style={{fontSize:12,color:"#999",padding:8}}>No advisories match these filters.</div>}
+            </div>
+            <div style={{flex:"2 1 360px",minWidth:300}}>
+              <div style={{fontWeight:600,fontSize:12,marginBottom:6}}>{selRow?selRow.name+" — "+selRow.items.length+" advisories":"Click a country on the map or list"}</div>
+              {selRow&&selRow.items.slice().sort((x,y)=>(TM_SEV_RANK[y.severity]||0)-(TM_SEV_RANK[x.severity]||0)).slice(0,40).map((a,i)=>(
+                <div key={(a.id||a.cve||"")+i} style={{padding:"6px 8px",borderBottom:"1px solid #f0f0f0",fontSize:12}}>
+                  <span style={{color:"#fff",background:TM_SEV_COLOR[a.severity]||"#888",borderRadius:3,padding:"1px 6px",fontSize:10,marginRight:6}}>{a.severity||"?"}</span>
+                  {a.zeroDay&&<span style={{fontSize:10,marginRight:6}}>⚡</span>}
+                  {(a.link||a.url)?<a href={a.link||a.url} target="_blank" rel="noopener noreferrer">{a.title||a.cve||a.id}</a>:(a.title||a.cve||a.id)}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   function HeatmapPanel({advisories}){
     const [tooltip,setTooltip]=useState(null);
     const [filter,setFilter]=useState("all"); // all|critical|high|zeroday
@@ -4435,6 +4621,7 @@ function Dashboard({onLogout}){
         {tab==="cvesearch"&&<CVESearchPanel/>}
         {tab==="feedhealth"&&<FeedHealthPanel/>}
         {tab==="heatmap"&&<HeatmapPanel advisories={advisories}/>}
+        {tab==="threatmap"&&<ThreatMapPanel advisories={advisories}/>}
         {tab==="weekly"&&<WeeklyReportPanel advisories={advisories} emailRecipients={emailRecipients} senderEmail={senderEmail} senderName={senderName}/>}
         {tab==="archive"&&<ArchivePanel/>}
         {tab==="savedsearches"&&<SavedSearchesPanel/>}
