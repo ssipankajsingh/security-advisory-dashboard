@@ -2874,7 +2874,7 @@ function Dashboard({onLogout}){
       const L=window.L;if(!L||!mapEl.current)return;
       if(!mapRef.current){
         mapRef.current=L.map(mapEl.current,{worldCopyJump:true,minZoom:1.5}).setView([25,10],2);
-        L.tileLayer("https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",{attribution:"&copy; OpenStreetMap contributors &copy; CARTO",maxZoom:7}).addTo(mapRef.current);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"&copy; OpenStreetMap contributors",maxZoom:7}).addTo(mapRef.current);
         layerRef.current=L.layerGroup().addTo(mapRef.current);
       }
       layerRef.current.clearLayers();
