@@ -3016,6 +3016,12 @@ function Dashboard({onLogout}){
     const src=(data&&data.sources)||{};
     const box={background:"#0f172a",color:"#e2e8f0",borderRadius:8,padding:"10px 12px",flex:"1 1 220px",minWidth:200};
     const row=(k,l,v,col)=>(<div key={k} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"3px 0",borderBottom:"1px solid #1e293b"}}><span>{l}</span><span style={{color:col,fontWeight:700}}>{v}</span></div>);
+    // Combined attacker share: each country's botnet servers + scanning reports, as % of the total
+    const attackerTotal=pts.reduce((s,p)=>s+p.botnet_c2+p.scanners,0);
+    const attackers=pts.map(p=>({p,v:p.botnet_c2+p.scanners})).filter(x=>x.v>0).sort((a,b)=>b.v-a.v).slice(0,6);
+    const barRow=(k,l,pct)=>(<div key={k} style={{position:"relative",fontSize:12,padding:"3px 4px",marginBottom:2}}>
+      <div style={{position:"absolute",left:0,top:0,bottom:0,width:pct+"%",background:"#164e63",opacity:0.7,borderRadius:2}}/>
+      <div style={{position:"relative",display:"flex",justifyContent:"space-between"}}><span>{l}</span><span style={{fontWeight:700}}>{pct} %</span></div></div>);
     return(
       <div className="heatmap-panel">
         <style>{".live-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}.live-dark{background:#0b1220}@keyframes livepulse{0%{stroke-opacity:1}50%{stroke-opacity:.25}100%{stroke-opacity:1}}.live-pulse{animation:livepulse 2.4s ease-in-out infinite}"}</style>
@@ -3028,6 +3034,7 @@ function Dashboard({onLogout}){
           {data&&data.warming&&<div style={{padding:8,fontSize:12,color:"#92400e"}}>Collecting data from the feeds. This takes up to a minute on first load.</div>}
           <div ref={mapEl} className="live-dark" style={{height:420,borderRadius:8,border:"1px solid #1e293b",marginBottom:12}}/>
           <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+            <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKERS</div>{attackers.map(x=>barRow(x.p.cc,x.p.country,attackerTotal?Math.round(100*x.v/attackerTotal):0))}{!attackers.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Share of botnet servers and scanning reports</div></div>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>BOTNET SERVERS BY COUNTRY</div>{c2.map(p=>row(p.cc,p.country,p.botnet_c2,"#ff4d4f"))}{!c2.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP SCANNING SOURCES</div>{sc.map(p=>row(p.cc,p.country,p.scanners,"#facc15"))}{!sc.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP MALWARE FAMILIES</div>{mw.map(m=>row(m.name,m.name,m.count,"#fb923c"))}{!mw.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
