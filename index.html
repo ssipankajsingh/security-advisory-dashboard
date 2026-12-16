@@ -2841,7 +2841,39 @@ function Dashboard({onLogout}){
     return [...out];
   }
 
+  // Vendor home country (where the vendor is based, NOT where a threat comes from)
+  const TM_VENDORS=[
+    ["United States",["microsoft","google","alphabet","apple","cisco","oracle","dell","hp","hewlett packard","ibm","vmware","broadcom","brocade","adobe","intel","amd","nvidia","qualcomm","juniper","fortinet","palo alto","crowdstrike","okta","citrix","cloudflare","netapp","red hat","redhat","docker","github","gitlab","zscaler","netskope","solarwinds","ivanti","sonicwall","arista","avaya","proofpoint","splunk","f5","mozilla","apache","zoom","slack","salesforce","trellix","mcafee","symantec","malwarebytes","sentinelone","netgear","linksys","belkin","ubiquiti","nginx","elastic","grafana","hashicorp","progress","tenable","rapid7","qualys","wordpress","amazon","aws","meta","facebook","cloudera","veritas","commvault","rubrik","pure storage","servicenow","workday"]],
+    ["United Kingdom",["canonical","ubuntu","sophos"]],
+    ["Germany",["sap","siemens","bosch","teamviewer","trumpf"]],
+    ["France",["schneider","thales","atos","dassault","ovh"]],
+    ["Netherlands",["philips","nxp"]],
+    ["Switzerland",["veeam","logitech","abb"]],
+    ["Czechia",["jetbrains","avast"]],
+    ["Finland",["nokia","f-secure","withsecure"]],
+    ["Sweden",["ericsson","axis"]],
+    ["Israel",["check point","checkpoint","cyberark","wiz"]],
+    ["Canada",["opentext","blackberry","shopify"]],
+    ["Australia",["atlassian","canva"]],
+    ["Japan",["trend micro","fujitsu","hitachi","nec","toshiba","mitsubishi","panasonic","sony","canon","ricoh","konica","yamaha","omron","nintendo","buffalo","elecom","i-o data"]],
+    ["South Korea",["samsung","lg","naver","kakao","ahnlab"]],
+    ["China",["huawei","zte","tp-link","tplink","lenovo","xiaomi","hikvision","dahua","tenda","totolink","h3c","ruijie","wavlink","sangfor","alibaba","tencent","baidu","byd","dji","ezviz","uniview","oppo","vivo","honor","qihoo","zkteco"]],
+    ["Taiwan",["zyxel","asus","d-link","dlink","acer","synology","qnap","gigabyte","msi","realtek","mediatek","advantech","moxa"]],
+    ["India",["zoho","tcs","infosys","wipro","freshworks"]],
+    ["Russia",["kaspersky","yandex","1c","positive technologies"]],
+  ].map(([c,keys])=>[c,new RegExp("(?<![a-z0-9])("+keys.map(k=>k.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|")+")(?![a-z0-9])","i")]);
+  function tmVendorCountry(a){
+    const v=String(a.vendor||"");
+    const p=Array.isArray(a.products)&&a.products.length?String(a.products[0]):"";
+    for(const s of [v,p]){
+      if(!s||/github advisory|vulncheck/i.test(s))continue; // feed names, not vendors
+      for(const [c,rx] of TM_VENDORS){if(rx.test(s))return c;}
+    }
+    return null;
+  }
+
   function ThreatMapPanel({advisories}){
+    const [mode,setMode]=useState("text"); // text = countries named in text; vendor = vendor home country
     const [sev,setSev]=useState("All");
     const [region,setRegion]=useState("All");
     const [sel,setSel]=useState(null);
@@ -2849,7 +2881,10 @@ function Dashboard({onLogout}){
     const mapEl=useRef(null);const mapRef=useRef(null);const layerRef=useRef(null);
 
     // Tag every advisory with the countries its text names (computed once per data load)
-    const tagged=useMemo(()=>advisories.map(a=>({a,cs:tmCountries(a)})).filter(x=>x.cs.length),[advisories]);
+    const tagged=useMemo(()=>advisories.map(a=>{
+      if(mode==="vendor"){const c=tmVendorCountry(a);return {a,cs:c?[c]:[]};}
+      return {a,cs:tmCountries(a)};
+    }).filter(x=>x.cs.length),[advisories,mode]);
     const perCountry=useMemo(()=>{
       const m={};
       tagged.forEach(({a,cs})=>{
@@ -2893,8 +2928,13 @@ function Dashboard({onLogout}){
       <div className="heatmap-panel">
         <div style={{padding:"12px 20px",background:"#fff",borderBottom:"1px solid #e8e8e8",flexShrink:0}}>
           <div style={{fontWeight:700,fontSize:14,marginBottom:4}}>🌍 Global Threat Map</div>
-          <div style={{fontSize:11,color:"#888",marginBottom:8}}>Advisories placed by countries named in their text or by reported threat-actor origin. {tagged.length} of {advisories.length} advisories name a country; the rest are not placed. This shows who is mentioned, not where attacks come from.</div>
+          <div style={{fontSize:11,color:"#888",marginBottom:8}}>{mode==="vendor"
+            ?"Advisories placed by the home country of the affected vendor. "+tagged.length+" of "+advisories.length+" advisories have a known vendor country. This shows where vendors are based, not where threats come from."
+            :"Advisories placed by countries named in their text or by reported threat-actor origin. "+tagged.length+" of "+advisories.length+" advisories name a country; the rest are not placed. This shows who is mentioned, not where attacks come from."}</div>
           <div style={{display:"flex",gap:6,flexWrap:"wrap",alignItems:"center"}}>
+            {chip("Mentioned in text","text",mode,v=>{setMode(v);setSel(null);})}
+            {chip("Vendor origin","vendor",mode,v=>{setMode(v);setSel(null);})}
+            <span style={{width:10}}/>
             {["All","Critical","High","Medium","Low"].map(s=>chip(s,s,sev,setSev))}
             <span style={{width:10}}/>
             <select value={region} onChange={e=>setRegion(e.target.value)} style={{fontSize:11,padding:"3px 6px"}}>
