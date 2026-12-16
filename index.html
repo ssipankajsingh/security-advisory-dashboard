@@ -2280,6 +2280,7 @@ function Dashboard({onLogout}){
       {id:"feedhealth",label:"Feed Health Monitor",icon:"🩺",badge:0},
       {id:"heatmap",label:"CVE Heatmap",icon:"🗓️",badge:0},
       {id:"threatmap",label:"Global Threat Map",icon:"🌍",badge:0},
+      {id:"livemap",label:"Live Threat Map",icon:"📡",badge:0},
       {id:"weekly",label:"Weekly Report",icon:"📊",badge:0},
       {id:"archive",label:"Advisory Archive",icon:"🗄️",badge:0},
       {id:"savedsearches",label:"Saved Searches",icon:"🔖",badge:0},
@@ -2967,6 +2968,72 @@ function Dashboard({onLogout}){
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ── Live Threat Map: botnet servers (abuse.ch Feodo) + top scanning IPs (SANS ISC DShield), via backend /livemap ──
+  function LiveThreatPanel(){
+    const [data,setData]=useState(null);
+    const [err,setErr]=useState("");
+    const mapEl=useRef(null);const mapRef=useRef(null);const layerRef=useRef(null);
+    useEffect(()=>{
+      let stop=false,timer=null;
+      const load=()=>{
+        fetch(`${PROXY_URL}/livemap`,{headers:getAuthHeader()}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json();})
+          .then(d=>{if(stop)return;setData(d);setErr("");timer=setTimeout(load,d.warming?6000:60000);})
+          .catch(e=>{if(stop)return;setErr(String(e.message||e));timer=setTimeout(load,30000);});
+      };
+      load();
+      return ()=>{stop=true;clearTimeout(timer);};
+    },[]);
+    useEffect(()=>{
+      const L=window.L;if(!L||!mapEl.current)return;
+      if(!mapRef.current){
+        mapRef.current=L.map(mapEl.current,{worldCopyJump:true,minZoom:1.5}).setView([25,10],2);
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"&copy; OpenStreetMap contributors",maxZoom:7}).addTo(mapRef.current);
+        layerRef.current=L.layerGroup().addTo(mapRef.current);
+      }
+      layerRef.current.clearLayers();
+      ((data&&data.points)||[]).forEach(p=>{
+        if(p.botnet_c2>0){
+          L.circleMarker([p.lat,p.lon],{radius:6+Math.min(24,Math.sqrt(p.botnet_c2)*5),color:"#ff4d4f",fillColor:"#ff4d4f",fillOpacity:0.35,weight:2,className:"live-pulse"})
+            .bindTooltip(p.country+": "+p.botnet_c2+" botnet servers"+(Object.keys(p.malware||{}).length?" ("+Object.entries(p.malware).map(([k,v])=>k+" "+v).join(", ")+")":"")).addTo(layerRef.current);
+        }
+        if(p.scanners>0){
+          L.circleMarker([p.lat,p.lon],{radius:5+Math.min(18,Math.sqrt(p.scanners)*0.7),color:"#facc15",fillColor:"#facc15",fillOpacity:0.3,weight:2,dashArray:"3 3",className:"live-pulse"})
+            .bindTooltip(p.country+": "+p.scanners+" scan reports from top attacking IPs").addTo(layerRef.current);
+        }
+      });
+    },[data]);
+    useEffect(()=>()=>{if(mapRef.current){mapRef.current.remove();mapRef.current=null;}},[]);
+    const pts=(data&&data.points)||[];
+    const c2=pts.filter(p=>p.botnet_c2>0).sort((a,b)=>b.botnet_c2-a.botnet_c2).slice(0,8);
+    const sc=pts.filter(p=>p.scanners>0).sort((a,b)=>b.scanners-a.scanners).slice(0,8);
+    const mw=(data&&data.top_malware)||[];
+    const src=(data&&data.sources)||{};
+    const box={background:"#0f172a",color:"#e2e8f0",borderRadius:8,padding:"10px 12px",flex:"1 1 220px",minWidth:200};
+    const row=(k,l,v,col)=>(<div key={k} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"3px 0",borderBottom:"1px solid #1e293b"}}><span>{l}</span><span style={{color:col,fontWeight:700}}>{v}</span></div>);
+    return(
+      <div className="heatmap-panel">
+        <style>{".live-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}.live-dark{background:#0b1220}@keyframes livepulse{0%{stroke-opacity:1}50%{stroke-opacity:.25}100%{stroke-opacity:1}}.live-pulse{animation:livepulse 2.4s ease-in-out infinite}"}</style>
+        <div style={{padding:"12px 20px",background:"#fff",borderBottom:"1px solid #e8e8e8",flexShrink:0}}>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:4}}>📡 Live Threat Map</div>
+          <div style={{fontSize:11,color:"#888"}}>Public threat feeds only: red = active botnet command servers (abuse.ch Feodo Tracker); yellow = top scanning/attacking IPs seen by SANS ISC DShield sensors. Refreshes about every 15 minutes. Not full attack traffic.{data&&data.updated?" Updated "+new Date(data.updated).toLocaleTimeString()+".":""}</div>
+        </div>
+        <div className="heatmap-scroll">
+          {err&&<div style={{padding:8,fontSize:12,color:"#b91c1c"}}>Could not load live data: {err}</div>}
+          {data&&data.warming&&<div style={{padding:8,fontSize:12,color:"#92400e"}}>Collecting data from the feeds. This takes up to a minute on first load.</div>}
+          <div ref={mapEl} className="live-dark" style={{height:420,borderRadius:8,border:"1px solid #1e293b",marginBottom:12}}/>
+          <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+            <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>BOTNET SERVERS BY COUNTRY</div>{c2.map(p=>row(p.cc,p.country,p.botnet_c2,"#ff4d4f"))}{!c2.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
+            <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP SCANNING SOURCES</div>{sc.map(p=>row(p.cc,p.country,p.scanners,"#facc15"))}{!sc.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
+            <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP MALWARE FAMILIES</div>{mw.map(m=>row(m.name,m.name,m.count,"#fb923c"))}{!mw.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
+          </div>
+          <div style={{fontSize:11,color:"#888",marginTop:10}}>
+            Feeds: {Object.keys(src).length?Object.entries(src).map(([k,v])=>k+": "+(v.ok?"ok ("+v.count+")":"failed — "+v.error)).join(" · "):"waiting"}
           </div>
         </div>
       </div>
@@ -4662,6 +4729,7 @@ function Dashboard({onLogout}){
         {tab==="feedhealth"&&<FeedHealthPanel/>}
         {tab==="heatmap"&&<HeatmapPanel advisories={advisories}/>}
         {tab==="threatmap"&&<ThreatMapPanel advisories={advisories}/>}
+        {tab==="livemap"&&<LiveThreatPanel/>}
         {tab==="weekly"&&<WeeklyReportPanel advisories={advisories} emailRecipients={emailRecipients} senderEmail={senderEmail} senderName={senderName}/>}
         {tab==="archive"&&<ArchivePanel/>}
         {tab==="savedsearches"&&<SavedSearchesPanel/>}
