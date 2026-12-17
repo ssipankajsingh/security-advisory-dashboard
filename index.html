@@ -3014,6 +3014,7 @@ function Dashboard({onLogout}){
     const sc=pts.filter(p=>p.scanners>0).sort((a,b)=>b.scanners-a.scanners).slice(0,8);
     const mw=(data&&data.top_malware)||[];
     const src=(data&&data.sources)||{};
+    const rd=(data&&data.radar)||{};
     const box={background:"#0f172a",color:"#e2e8f0",borderRadius:8,padding:"10px 12px",flex:"1 1 220px",minWidth:200};
     const row=(k,l,v,col)=>(<div key={k} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"3px 0",borderBottom:"1px solid #1e293b"}}><span>{l}</span><span style={{color:col,fontWeight:700}}>{v}</span></div>);
     // Combined attacker share: each country's botnet servers + scanning reports, as % of the total
@@ -3035,12 +3036,16 @@ function Dashboard({onLogout}){
           <div ref={mapEl} className="live-dark" style={{height:420,borderRadius:8,border:"1px solid #1e293b",marginBottom:12}}/>
           <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKERS</div>{attackers.map(x=>barRow(x.p.cc,x.p.country,attackerTotal?Math.round(100*x.v/attackerTotal):0))}{!attackers.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Share of botnet servers and scanning reports</div></div>
+            {rd.top_attacked&&rd.top_attacked.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKED (WEB, 24H)</div>{rd.top_attacked.slice(0,6).map(x=>barRow("ta"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, share of web attacks</div></div>}
+            {rd.top_origin&&rd.top_origin.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACK ORIGINS (WEB, 24H)</div>{rd.top_origin.slice(0,6).map(x=>barRow("to"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, by client IP</div></div>}
+            {rd.vectors&&rd.vectors.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP NETWORK ATTACK VECTORS</div>{rd.vectors.slice(0,6).map(x=>barRow("v"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, layer 3/4, 24h</div></div>}
+            {rd.violations&&rd.violations.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP WEB ATTACK TYPES</div>{rd.violations.slice(0,6).map(x=>barRow("w"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, managed rule categories, 24h</div></div>}
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>BOTNET SERVERS BY COUNTRY</div>{c2.map(p=>row(p.cc,p.country,p.botnet_c2,"#ff4d4f"))}{!c2.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP SCANNING SOURCES</div>{sc.map(p=>row(p.cc,p.country,p.scanners,"#facc15"))}{!sc.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP MALWARE FAMILIES</div>{mw.map(m=>row(m.name,m.name,m.count,"#fb923c"))}{!mw.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
           </div>
           <div style={{fontSize:11,color:"#888",marginTop:10}}>
-            Feeds: {Object.keys(src).length?Object.entries(src).map(([k,v])=>k+": "+(v.ok?"ok ("+v.count+")":"failed — "+v.error)).join(" · "):"waiting"}
+            Feeds: {Object.keys(src).length?Object.entries(src).map(([k,v])=>k+": "+(v.ok?"ok ("+v.count+")"+(v.error?" — "+v.error:""):"failed — "+v.error)).join(" · "):"waiting"}
           </div>
         </div>
       </div>
