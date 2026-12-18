@@ -2978,17 +2978,19 @@ function Dashboard({onLogout}){
   function LiveThreatPanel(){
     const [data,setData]=useState(null);
     const [err,setErr]=useState("");
+    const [range,setRange]=useState("1d");
     const mapEl=useRef(null);const mapRef=useRef(null);const layerRef=useRef(null);
     useEffect(()=>{
       let stop=false,timer=null;
       const load=()=>{
-        fetch(`${PROXY_URL}/livemap`,{headers:getAuthHeader()}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json();})
-          .then(d=>{if(stop)return;setData(d);setErr("");timer=setTimeout(load,d.warming?6000:60000);})
+        fetch(`${PROXY_URL}/livemap?range=${range}`,{headers:getAuthHeader()}).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json();})
+          .then(d=>{if(stop)return;setData(d);setErr("");timer=setTimeout(load,(d.warming||d.radar_warming)?6000:60000);})
           .catch(e=>{if(stop)return;setErr(String(e.message||e));timer=setTimeout(load,30000);});
       };
       load();
       return ()=>{stop=true;clearTimeout(timer);};
-    },[]);
+    },[range]);
+    const rLabel={"1d":"24H","7d":"7 DAYS","30d":"30 DAYS"}[range]||"24H";
     useEffect(()=>{
       const L=window.L;if(!L||!mapEl.current)return;
       if(!mapRef.current){
@@ -3033,13 +3035,14 @@ function Dashboard({onLogout}){
         <div className="heatmap-scroll">
           {err&&<div style={{padding:8,fontSize:12,color:"#b91c1c"}}>Could not load live data: {err}</div>}
           {data&&data.warming&&<div style={{padding:8,fontSize:12,color:"#92400e"}}>Collecting data from the feeds. This takes up to a minute on first load.</div>}
+          <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:8,fontSize:12}}><span style={{color:"#64748b"}}>Cloudflare panels period:</span>{[["1d","24 hours"],["7d","7 days"],["30d","30 days"]].map(([k,l])=><button key={k} onClick={()=>setRange(k)} style={{padding:"3px 10px",borderRadius:12,border:"1px solid "+(range===k?"#0e7490":"#cbd5e1"),background:range===k?"#0e7490":"#fff",color:range===k?"#fff":"#334155",cursor:"pointer",fontSize:12}}>{l}</button>)}{data&&data.radar_warming&&<span style={{color:"#92400e"}}>Loading {range}…</span>}</div>
           <div ref={mapEl} className="live-dark" style={{height:420,borderRadius:8,border:"1px solid #1e293b",marginBottom:12}}/>
           <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKERS</div>{attackers.map(x=>barRow(x.p.cc,x.p.country,attackerTotal?Math.round(100*x.v/attackerTotal):0))}{!attackers.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Share of botnet servers and scanning reports</div></div>
-            {rd.top_attacked&&rd.top_attacked.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKED (WEB, 24H)</div>{rd.top_attacked.slice(0,6).map(x=>barRow("ta"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, share of web attacks</div></div>}
-            {rd.top_origin&&rd.top_origin.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACK ORIGINS (WEB, 24H)</div>{rd.top_origin.slice(0,6).map(x=>barRow("to"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, by client IP</div></div>}
-            {rd.vectors&&rd.vectors.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP NETWORK ATTACK VECTORS</div>{rd.vectors.slice(0,6).map(x=>barRow("v"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, layer 3/4, 24h</div></div>}
-            {rd.violations&&rd.violations.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP WEB ATTACK TYPES</div>{rd.violations.slice(0,6).map(x=>barRow("w"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, managed rule categories, 24h</div></div>}
+            {rd.top_attacked&&rd.top_attacked.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKED (WEB, {rLabel})</div>{rd.top_attacked.slice(0,6).map(x=>barRow("ta"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, share of web attacks</div></div>}
+            {rd.top_origin&&rd.top_origin.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACK ORIGINS (WEB, {rLabel})</div>{rd.top_origin.slice(0,6).map(x=>barRow("to"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, by client IP</div></div>}
+            {rd.vectors&&rd.vectors.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP NETWORK ATTACK VECTORS ({rLabel})</div>{rd.vectors.slice(0,6).map(x=>barRow("v"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, layer 3/4, {rLabel.toLowerCase()}</div></div>}
+            {rd.violations&&rd.violations.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP WEB ATTACK TYPES ({rLabel})</div>{rd.violations.slice(0,6).map(x=>barRow("w"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, managed rule categories, {rLabel.toLowerCase()}</div></div>}
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>BOTNET SERVERS BY COUNTRY</div>{c2.map(p=>row(p.cc,p.country,p.botnet_c2,"#ff4d4f"))}{!c2.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP SCANNING SOURCES</div>{sc.map(p=>row(p.cc,p.country,p.scanners,"#facc15"))}{!sc.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP MALWARE FAMILIES</div>{mw.map(m=>row(m.name,m.name,m.count,"#fb923c"))}{!mw.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
