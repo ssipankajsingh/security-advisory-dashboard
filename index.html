@@ -2991,6 +2991,28 @@ function Dashboard({onLogout}){
       return ()=>{stop=true;clearTimeout(timer);};
     },[range]);
     const rLabel={"1d":"24H","7d":"7 DAYS","30d":"30 DAYS"}[range]||"24H";
+    const [sel,setSel]=useState(null);
+    const esc=t=>String(t==null?"":t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+    // One merged record per country, from all feeds
+    const info=useMemo(()=>{
+      const m={};
+      const g=(cc,name,lat,lon)=>{if(!cc||lat==null)return null;return m[cc]||(m[cc]={cc,name:name||cc,lat,lon,c2:0,scan:0,malware:{},org:null,att:null});};
+      ((data&&data.points)||[]).forEach(p=>{const r=g(p.cc,p.country,p.lat,p.lon);if(r){r.c2=p.botnet_c2;r.scan=p.scanners;r.malware=p.malware||{};}});
+      const rr=(data&&data.radar)||{};
+      (rr.top_origin||[]).forEach(x=>{const r=g(x.cc,x.name,x.lat,x.lon);if(r)r.org=x.pct;});
+      (rr.top_attacked||[]).forEach(x=>{const r=g(x.cc,x.name,x.lat,x.lon);if(r)r.att=x.pct;});
+      return m;
+    },[data]);
+    const tip=cc=>{
+      const r=info[cc];if(!r)return "";
+      let h="<b>"+esc(r.name)+"</b>";
+      if(r.org!=null)h+="<br/>Web attacks from here: <b>"+r.org+"%</b>";
+      if(r.att!=null)h+="<br/>Web attacks aimed here: <b>"+r.att+"%</b>";
+      if(r.c2)h+="<br/>Botnet servers: <b>"+r.c2+"</b>"+(Object.keys(r.malware).length?" ("+esc(Object.entries(r.malware).map(([k,v])=>k+" "+v).join(", "))+")":"");
+      if(r.scan)h+="<br/>Scan reports: <b>"+r.scan.toLocaleString()+"</b>";
+      return h+"<br/><i style='opacity:.7'>Click for details</i>";
+    };
+    const focusCountry=cc=>{setSel(cc);const r=info[cc];if(r&&mapRef.current)mapRef.current.flyTo([r.lat,r.lon],Math.max(mapRef.current.getZoom(),3),{duration:0.8});};
     useEffect(()=>{
       const L=window.L;if(!L||!mapEl.current)return;
       if(!mapRef.current){
@@ -2998,18 +3020,34 @@ function Dashboard({onLogout}){
         L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"&copy; OpenStreetMap contributors",maxZoom:7}).addTo(mapRef.current);
         layerRef.current=L.layerGroup().addTo(mapRef.current);
       }
-      layerRef.current.clearLayers();
+      const lg=layerRef.current;lg.clearLayers();
+      const T={sticky:true,className:"live-tip"};
+      const rr=(data&&data.radar)||{};
+      // flowing arcs: real origin -> target pairs from Cloudflare Radar (drawn first, under the dots)
+      (rr.pairs||[]).forEach(x=>{
+        const dx=x.tlon-x.olon,dy=x.tlat-x.olat,dist=Math.sqrt(dx*dx+dy*dy)||1;
+        const cx=(x.olat+x.tlat)/2+dist*0.25,cy=(x.olon+x.tlon)/2;
+        const pts=[];for(let i=0;i<=24;i++){const t=i/24,u=1-t;pts.push([u*u*x.olat+2*u*t*cx+t*t*x.tlat,u*u*x.olon+2*u*t*cy+t*t*x.tlon]);}
+        L.polyline(pts,{color:"#f472b6",weight:1.5+Math.min(3,x.pct*0.6),opacity:0.75,dashArray:"6 10",className:"live-flow"})
+          .bindTooltip("<b>"+esc(x.on)+" → "+esc(x.tn)+"</b><br/>"+x.pct+"% of web attacks",T).addTo(lg);
+      });
+      // Cloudflare: where web attacks come from (orange) and where they are aimed (cyan)
+      (rr.top_origin||[]).forEach(x=>{if(x.lat==null)return;
+        L.circleMarker([x.lat,x.lon],{radius:5+Math.min(22,x.pct*0.9),color:"#fb923c",fillColor:"#fb923c",fillOpacity:0.18,weight:2}).bindTooltip(tip(x.cc),T).on("click",()=>setSel(x.cc)).addTo(lg);});
+      (rr.top_attacked||[]).forEach(x=>{if(x.lat==null)return;
+        L.circleMarker([x.lat,x.lon],{radius:4+Math.min(20,x.pct*0.5),color:"#22d3ee",fillColor:"#22d3ee",fillOpacity:0.15,weight:2,dashArray:"2 4"}).bindTooltip(tip(x.cc),T).on("click",()=>setSel(x.cc)).addTo(lg);});
+      // free feeds: botnet servers (red) and scanning sources (yellow)
       ((data&&data.points)||[]).forEach(p=>{
         if(p.botnet_c2>0){
           L.circleMarker([p.lat,p.lon],{radius:6+Math.min(24,Math.sqrt(p.botnet_c2)*5),color:"#ff4d4f",fillColor:"#ff4d4f",fillOpacity:0.35,weight:2,className:"live-pulse"})
-            .bindTooltip(p.country+": "+p.botnet_c2+" botnet servers"+(Object.keys(p.malware||{}).length?" ("+Object.entries(p.malware).map(([k,v])=>k+" "+v).join(", ")+")":"")).addTo(layerRef.current);
+            .bindTooltip(tip(p.cc),T).on("click",()=>setSel(p.cc)).addTo(lg);
         }
         if(p.scanners>0){
           L.circleMarker([p.lat,p.lon],{radius:5+Math.min(18,Math.sqrt(p.scanners)*0.7),color:"#facc15",fillColor:"#facc15",fillOpacity:0.3,weight:2,dashArray:"3 3",className:"live-pulse"})
-            .bindTooltip(p.country+": "+p.scanners+" scan reports from top attacking IPs").addTo(layerRef.current);
+            .bindTooltip(tip(p.cc),T).on("click",()=>setSel(p.cc)).addTo(lg);
         }
       });
-    },[data]);
+    },[data,info]);
     useEffect(()=>()=>{if(mapRef.current){mapRef.current.remove();mapRef.current=null;}},[]);
     const pts=(data&&data.points)||[];
     const c2=pts.filter(p=>p.botnet_c2>0).sort((a,b)=>b.botnet_c2-a.botnet_c2).slice(0,8);
@@ -3018,16 +3056,16 @@ function Dashboard({onLogout}){
     const src=(data&&data.sources)||{};
     const rd=(data&&data.radar)||{};
     const box={background:"#0f172a",color:"#e2e8f0",borderRadius:8,padding:"10px 12px",flex:"1 1 220px",minWidth:200};
-    const row=(k,l,v,col)=>(<div key={k} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"3px 0",borderBottom:"1px solid #1e293b"}}><span>{l}</span><span style={{color:col,fontWeight:700}}>{v}</span></div>);
+    const row=(k,l,v,col)=>(<div key={k} onClick={()=>info[k]&&focusCountry(k)} style={{cursor:info[k]?"pointer":"default",display:"flex",justifyContent:"space-between",fontSize:12,padding:"3px 0",borderBottom:"1px solid #1e293b"}}><span>{l}</span><span style={{color:col,fontWeight:700}}>{v}</span></div>);
     // Combined attacker share: each country's botnet servers + scanning reports, as % of the total
     const attackerTotal=pts.reduce((s,p)=>s+p.botnet_c2+p.scanners,0);
     const attackers=pts.map(p=>({p,v:p.botnet_c2+p.scanners})).filter(x=>x.v>0).sort((a,b)=>b.v-a.v).slice(0,6);
-    const barRow=(k,l,pct)=>(<div key={k} style={{position:"relative",fontSize:12,padding:"3px 4px",marginBottom:2}}>
+    const barRow=(k,l,pct,cc)=>(<div key={k} onClick={()=>cc&&info[cc]&&focusCountry(cc)} style={{cursor:cc&&info[cc]?"pointer":"default",position:"relative",fontSize:12,padding:"3px 4px",marginBottom:2}}>
       <div style={{position:"absolute",left:0,top:0,bottom:0,width:pct+"%",background:"#164e63",opacity:0.7,borderRadius:2}}/>
       <div style={{position:"relative",display:"flex",justifyContent:"space-between"}}><span>{l}</span><span style={{fontWeight:700}}>{pct} %</span></div></div>);
     return(
       <div className="heatmap-panel">
-        <style>{".live-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}.live-dark{background:#0b1220}@keyframes livepulse{0%{stroke-opacity:1}50%{stroke-opacity:.25}100%{stroke-opacity:1}}.live-pulse{animation:livepulse 2.4s ease-in-out infinite}"}</style>
+        <style>{".live-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9)}.live-dark{background:#0b1220}@keyframes livepulse{0%{stroke-opacity:1}50%{stroke-opacity:.25}100%{stroke-opacity:1}}.live-pulse{animation:livepulse 2.4s ease-in-out infinite}@keyframes liveflow{to{stroke-dashoffset:-32}}.live-flow{animation:liveflow 1.1s linear infinite}.live-tip{background:#0f172a;color:#e2e8f0;border:1px solid #334155;font-size:12px;line-height:1.5}"}</style>
         <div style={{padding:"12px 20px",background:"#fff",borderBottom:"1px solid #e8e8e8",flexShrink:0}}>
           <div style={{fontWeight:700,fontSize:14,marginBottom:4}}>📡 Live Threat Map</div>
           <div style={{fontSize:11,color:"#888"}}>Public threat feeds only: red = active botnet command servers (abuse.ch Feodo Tracker); yellow = top scanning/attacking IPs seen by SANS ISC DShield sensors. Refreshes about every 15 minutes. Not full attack traffic.{data&&data.updated?" Updated "+new Date(data.updated).toLocaleTimeString()+".":""}</div>
@@ -3037,10 +3075,26 @@ function Dashboard({onLogout}){
           {data&&data.warming&&<div style={{padding:8,fontSize:12,color:"#92400e"}}>Collecting data from the feeds. This takes up to a minute on first load.</div>}
           <div style={{display:"flex",gap:6,alignItems:"center",marginBottom:8,fontSize:12}}><span style={{color:"#64748b"}}>Cloudflare panels period:</span>{[["1d","24 hours"],["7d","7 days"],["30d","30 days"]].map(([k,l])=><button key={k} onClick={()=>setRange(k)} style={{padding:"3px 10px",borderRadius:12,border:"1px solid "+(range===k?"#0e7490":"#cbd5e1"),background:range===k?"#0e7490":"#fff",color:range===k?"#fff":"#334155",cursor:"pointer",fontSize:12}}>{l}</button>)}{data&&data.radar_warming&&<span style={{color:"#92400e"}}>Loading {range}…</span>}</div>
           <div ref={mapEl} className="live-dark" style={{height:420,borderRadius:8,border:"1px solid #1e293b",marginBottom:12}}/>
+          <div style={{display:"flex",gap:14,flexWrap:"wrap",fontSize:11,color:"#475569",margin:"-6px 0 10px"}}>
+            <span><span style={{color:"#ff4d4f"}}>●</span> botnet servers</span><span><span style={{color:"#facc15"}}>●</span> scanning sources</span>
+            <span><span style={{color:"#fb923c"}}>●</span> web-attack origins</span><span><span style={{color:"#22d3ee"}}>●</span> web-attack targets</span><span><span style={{color:"#f472b6"}}>┅</span> attack flows (origin → target)</span>
+            <span>Hover for details, click a country, scroll or drag to zoom.</span>
+          </div>
+          {sel&&info[sel]&&(()=>{const r=info[sel];const fl=((data&&data.radar&&data.radar.pairs)||[]).filter(x=>x.o===sel||x.t===sel);return(
+            <div style={{...box,marginBottom:12,flex:"none"}}>
+              <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}><b style={{fontSize:14}}>{r.name}</b><button onClick={()=>setSel(null)} style={{background:"none",border:"none",color:"#94a3b8",cursor:"pointer",fontSize:14}}>✕</button></div>
+              <div style={{display:"flex",gap:18,flexWrap:"wrap",fontSize:12}}>
+                <span>Web attacks from here: <b>{r.org!=null?r.org+"%":"not in top 10"}</b></span>
+                <span>Web attacks aimed here: <b>{r.att!=null?r.att+"%":"not in top 10"}</b></span>
+                <span>Botnet servers: <b>{r.c2}</b>{Object.keys(r.malware).length>0&&" ("+Object.entries(r.malware).map(([k,v])=>k+" "+v).join(", ")+")"}</span>
+                <span>Scan reports: <b>{r.scan.toLocaleString()}</b></span>
+              </div>
+              {fl.length>0&&<div style={{fontSize:12,marginTop:6,color:"#f9a8d4"}}>Flows: {fl.map(x=>x.on+" → "+x.tn+" ("+x.pct+"%)").join(" · ")}</div>}
+            </div>);})()}
           <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
-            <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKERS</div>{attackers.map(x=>barRow(x.p.cc,x.p.country,attackerTotal?Math.round(100*x.v/attackerTotal):0))}{!attackers.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Share of botnet servers and scanning reports</div></div>
-            {rd.top_attacked&&rd.top_attacked.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKED (WEB, {rLabel})</div>{rd.top_attacked.slice(0,6).map(x=>barRow("ta"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, share of web attacks</div></div>}
-            {rd.top_origin&&rd.top_origin.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACK ORIGINS (WEB, {rLabel})</div>{rd.top_origin.slice(0,6).map(x=>barRow("to"+x.cc,x.name||x.cc,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, by client IP</div></div>}
+            <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKERS</div>{attackers.map(x=>barRow(x.p.cc,x.p.country,attackerTotal?Math.round(100*x.v/attackerTotal):0,x.p.cc))}{!attackers.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Share of botnet servers and scanning reports</div></div>
+            {rd.top_attacked&&rd.top_attacked.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACKED (WEB, {rLabel})</div>{rd.top_attacked.slice(0,6).map(x=>barRow("ta"+x.cc,x.name||x.cc,x.pct,x.cc))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, share of web attacks</div></div>}
+            {rd.top_origin&&rd.top_origin.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP ATTACK ORIGINS (WEB, {rLabel})</div>{rd.top_origin.slice(0,6).map(x=>barRow("to"+x.cc,x.name||x.cc,x.pct,x.cc))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, by client IP</div></div>}
             {rd.vectors&&rd.vectors.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP NETWORK ATTACK VECTORS ({rLabel})</div>{rd.vectors.slice(0,6).map(x=>barRow("v"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, layer 3/4, {rLabel.toLowerCase()}</div></div>}
             {rd.violations&&rd.violations.length>0&&<div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>TOP WEB ATTACK TYPES ({rLabel})</div>{rd.violations.slice(0,6).map(x=>barRow("w"+x.name,x.name,x.pct))}<div style={{fontSize:10,color:"#64748b",marginTop:4}}>Cloudflare Radar, managed rule categories, {rLabel.toLowerCase()}</div></div>}
             <div style={box}><div style={{fontWeight:700,fontSize:12,marginBottom:6,letterSpacing:1}}>BOTNET SERVERS BY COUNTRY</div>{c2.map(p=>row(p.cc,p.country,p.botnet_c2,"#ff4d4f"))}{!c2.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}</div>
