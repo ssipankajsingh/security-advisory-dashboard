@@ -2279,8 +2279,7 @@ function Dashboard({onLogout}){
       {id:"cvesearch",label:"CVE Search (NVD)",icon:"🔍",badge:0},
       {id:"feedhealth",label:"Feed Health Monitor",icon:"🩺",badge:0},
       {id:"heatmap",label:"CVE Heatmap",icon:"🗓️",badge:0},
-      {id:"threatmap",label:"Global Threat Map",icon:"🌍",badge:0},
-      {id:"livemap",label:"Live Threat Map",icon:"📡",badge:0},
+      {id:"threatmap",label:"Threat Map",icon:"🌍",badge:0},
       {id:"weekly",label:"Weekly Report",icon:"📊",badge:0},
       {id:"archive",label:"Advisory Archive",icon:"🗄️",badge:0},
       {id:"savedsearches",label:"Saved Searches",icon:"🔖",badge:0},
@@ -2975,6 +2974,23 @@ function Dashboard({onLogout}){
   }
 
   // ── Live Threat Map: botnet servers (abuse.ch Feodo) + top scanning IPs (SANS ISC DShield), via backend /livemap ──
+  function ThreatHub({advisories}){
+    const [mode,setMode]=useState(()=>{try{return localStorage.getItem("cnx_tm_mode")==="adv"?"adv":"live";}catch(e){return "live";}});
+    const pick=m=>{setMode(m);try{localStorage.setItem("cnx_tm_mode",m);}catch(e){}};
+    const btn=(m,l)=><button key={m} onClick={()=>pick(m)} style={{padding:"5px 14px",borderRadius:14,border:"1px solid "+(mode===m?"#0e7490":"#cbd5e1"),background:mode===m?"#0e7490":"#fff",color:mode===m?"#fff":"#334155",cursor:"pointer",fontSize:12,fontWeight:600}}>{l}</button>;
+    return(
+      <div className="heatmap-panel">
+        <div style={{display:"flex",gap:8,alignItems:"center",padding:"8px 20px",background:"#f1f5f9",borderBottom:"1px solid #e2e8f0",flexShrink:0}}>
+          <span style={{fontSize:12,fontWeight:700,color:"#334155"}}>Threat Map</span>
+          {btn("live","📡 Live attacks")}{btn("adv","🌍 Our advisories")}
+          <span style={{fontSize:11,color:"#64748b"}}>{mode==="live"?"Outside feeds: botnets, scanners, Cloudflare Radar":"Countries and vendors named in your advisories"}</span>
+        </div>
+        <div style={{flex:1,display:"flex",flexDirection:"column",minHeight:0,overflow:"hidden"}}>
+          {mode==="live"?<LiveThreatPanel/>:<ThreatMapPanel advisories={advisories}/>}
+        </div>
+      </div>
+    );
+  }
   function LiveThreatPanel(){
     const [data,setData]=useState(null);
     const [err,setErr]=useState("");
@@ -4797,8 +4813,7 @@ function Dashboard({onLogout}){
         {tab==="cvesearch"&&<CVESearchPanel/>}
         {tab==="feedhealth"&&<FeedHealthPanel/>}
         {tab==="heatmap"&&<HeatmapPanel advisories={advisories}/>}
-        {tab==="threatmap"&&<ThreatMapPanel advisories={advisories}/>}
-        {tab==="livemap"&&<LiveThreatPanel/>}
+        {tab==="threatmap"&&<ThreatHub advisories={advisories}/>}
         {tab==="weekly"&&<WeeklyReportPanel advisories={advisories} emailRecipients={emailRecipients} senderEmail={senderEmail} senderName={senderName}/>}
         {tab==="archive"&&<ArchivePanel/>}
         {tab==="savedsearches"&&<SavedSearchesPanel/>}
