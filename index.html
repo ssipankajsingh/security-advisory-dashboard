@@ -1432,6 +1432,33 @@ function Dashboard({onLogout}){
     return s>=80?"#dc2626":s>=60?"#ea580c":s>=40?"#ca8a04":"#94a3b8";
   }
 
+  // ── Bulk triage of old KEV backlog (state lives in App so it survives re-renders) ──
+  const [bulk,setBulk]=useState({vendor:"All",status:"",note:"",busy:false,msg:""});
+  const bulkSet=o=>setBulk(b=>({...b,...o}));
+  async function runBulk(list){
+    if(isViewerRole()||!list.length||!bulk.status||bulk.note.trim().length<5)return;
+    const by=(userName||"").trim()||"System";
+    const note=("Bulk triage "+new Date().toISOString().slice(0,10)+": "+bulk.note.trim()).slice(0,300);
+    const status=bulk.status;
+    bulkSet({busy:true,msg:"Saving…"});
+    let done=0,failed=0;
+    const okIds=[];
+    for(let i=0;i<list.length;i+=100){
+      const ids=list.slice(i,i+100).map(x=>x.a.id);
+      try{
+        const r=await fetch(`${PROXY_URL}/ack/bulk`,{method:"POST",headers:{"Content-Type":"application/json",...getAuthHeader()},body:JSON.stringify({ids,by,note,status})});
+        const d=await r.json();
+        if(r.ok&&d.updated===ids.length){okIds.push(...ids);done+=ids.length;}else{failed+=ids.length-(r.ok?(d.updated||0):0);}
+      }catch(e){failed+=ids.length;}
+      bulkSet({msg:"Saved "+done+" of "+list.length+"…"});
+    }
+    if(okIds.length){
+      const at=new Date().toISOString();
+      setStatuses(p=>{const n={...p};okIds.forEach(id=>{n[id]=status;});return n;});
+      setAcks(p=>{const n={...p};okIds.forEach(id=>{n[id]={...(n[id]||{}),by,at,note,assigned_to:(n[id]&&n[id].assigned_to)||""};});return n;});
+    }
+    bulkSet({busy:false,note:"",msg:done+" items marked "+status+(failed?"; "+failed+" could not be saved (reload to see what saved)":"")+"."});
+  }
   // ── CNX RISK PRIORITY (P1–P4) ───────────────────────────────────────────────
   // Only for advisories that hit the CNX inventory and are still open. Ranks advisories by vendor match,
   // not by our real versions or internet exposure — that data is not in this app.
@@ -1508,7 +1535,7 @@ function Dashboard({onLogout}){
             {card("KEV due ≤ 7 days",dueSoon.length,"#ea580c",overdue+" already overdue")}
             {card("P1 with no owner",p1.filter(isUn).length,"#dc2626","needs an assignee")}
             {card("End-of-life affected",rows.filter(x=>x.a.cnxEol).length,"#7c3aed","cannot be patched")}
-            {card("Old KEV, never triaged",rows.filter(x=>x.pr.kev&&x.pr.due!=null&&x.pr.due<-14).length,"#2563eb","14+ days past due, status New")}
+            {card("Old KEV, never triaged",rows.filter(x=>x.pr.kev&&x.pr.due!=null&&x.pr.due<-14&&(statuses[x.a.id]||"New")==="New").length,"#2563eb","14+ days past due, status New")}
           </div>
           <div style={{display:"flex",gap:14,flexWrap:"wrap",marginBottom:14}}>
             <div style={{flex:"1 1 280px",background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,padding:"10px 14px"}}>
@@ -1521,6 +1548,28 @@ function Dashboard({onLogout}){
               {!topV.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}
             </div>
           </div>
+          {(()=>{
+            const old=rows.filter(x=>x.pr.kev&&x.pr.due!=null&&x.pr.due<-14&&(statuses[x.a.id]||"New")==="New");
+            if(!old.length&&!bulk.msg)return null;
+            const vm={};old.forEach(x=>{const v=(x.a.cnxVendors&&x.a.cnxVendors[0])||x.a.vendor||"other";vm[v]=(vm[v]||0)+1;});
+            const vl=Object.entries(vm).sort((a,b)=>b[1]-a[1]);
+            const sel=bulk.vendor==="All"?old:old.filter(x=>((x.a.cnxVendors&&x.a.cnxVendors[0])||x.a.vendor||"other")===bulk.vendor);
+            const viewer=isViewerRole();
+            const can=!viewer&&!bulk.busy&&sel.length>0&&bulk.status&&bulk.note.trim().length>=5;
+            const inp={fontSize:12,padding:"5px 8px",border:"1px solid #cbd5e1",borderRadius:4};
+            return(<div style={{background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,padding:"10px 14px",marginBottom:14}}>
+              <div style={{fontWeight:700,fontSize:13,color:"#1e40af",marginBottom:2}}>Clear the old KEV backlog ({old.length})</div>
+              <div style={{fontSize:11,color:"#475569",marginBottom:8}}>These exploited-vulnerability items are 14+ days past their due date and still marked New. Once your team has confirmed them with the owners, mark them here so the real P1s stand out. This changes the shared record for everyone.</div>
+              {viewer?<div style={{fontSize:12,color:"#92400e"}}>Your access is read-only, so you cannot change statuses.</div>:
+              <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}>
+                <select value={bulk.vendor} onChange={e=>bulkSet({vendor:e.target.value})} style={inp}><option value="All">All vendors ({old.length})</option>{vl.map(([v,n])=><option key={v} value={v}>{v} ({n})</option>)}</select>
+                <select value={bulk.status} onChange={e=>bulkSet({status:e.target.value})} style={inp}><option value="">Mark as…</option><option>Patched</option><option>Accepted Risk</option><option>False Positive</option><option>In Review</option></select>
+                <input value={bulk.note} onChange={e=>bulkSet({note:e.target.value})} placeholder="Reason, e.g. confirmed patched by Server team (required)" style={{...inp,flex:"1 1 280px"}}/>
+                <button disabled={!can} onClick={()=>{if(window.confirm("Mark "+sel.length+" "+(bulk.vendor==="All"?"":bulk.vendor+" ")+"items as "+bulk.status+"?\n\nThis updates the shared record for the whole team.\nReason: "+bulk.note.trim()))runBulk(sel);}} style={{padding:"6px 14px",borderRadius:4,border:"none",background:can?"#1d4ed8":"#cbd5e1",color:"#fff",fontWeight:700,fontSize:12,cursor:can?"pointer":"default"}}>{bulk.busy?"Saving…":"Mark "+sel.length+" items"}</button>
+              </div>}
+              {bulk.msg&&<div style={{fontSize:12,color:"#166534",marginTop:6}}>{bulk.msg}</div>}
+            </div>);
+          })()}
           {table(p1,"P1 — act now","#b91c1c")}
           {table(p2,"P2 — exploited or high score, older items","#ea580c")}
           <div style={{fontSize:11,color:"#94a3b8"}}>Limits: priority is based on vendor and product match plus exploit signals. It does not know our exact versions or which systems face the internet, so confirm exposure before treating an item as confirmed risk.</div>
