@@ -1432,6 +1432,102 @@ function Dashboard({onLogout}){
     return s>=80?"#dc2626":s>=60?"#ea580c":s>=40?"#ca8a04":"#94a3b8";
   }
 
+  // ── CNX RISK PRIORITY (P1–P4) ───────────────────────────────────────────────
+  // Only for advisories that hit the CNX inventory and are still open. Ranks advisories by vendor match,
+  // not by our real versions or internet exposure — that data is not in this app.
+  function cnxPriority(a){
+    if(!a||!a.cnxStack||a.isNews)return null;
+    const st=statuses[a.id];
+    if(st==="Patched"||st==="Accepted Risk"||st==="False Positive")return null;
+    const epss=parseFloat(a.epss||0),cvss=parseFloat(a.cvss||0);
+    const kev=!!(a.isKev||["cisa_kev","vulncheck_kev","CISA KEV"].includes(a.source||""));
+    const exploited=kev||!!a.zeroDay||epss>=50;
+    const crs=computeCRS(a);
+    const ageD=(Date.now()-new Date(a.published||0).getTime())/86400000;
+    const due=kevDaysLeft(a);
+    const recent=ageD<=30||(due!==null&&due>=-14&&due<=14);
+    const why=[];
+    if(kev)why.push("Actively exploited (CISA KEV)");else if(a.zeroDay)why.push("Zero-day");
+    if(epss>=50)why.push("EPSS "+epss+"%");
+    if(cvss>=9)why.push("CVSS "+cvss);
+    if(a.cnxTier==="network")why.push("Network edge device");
+    if(a.cnxEol)why.push("End-of-life product");
+    why.push(a.patch_status==="available"?"Patch available":(a.patch_status==="workaround"?"Workaround only":"Patch status unknown"));
+    let pr;
+    if(exploited&&((crs>=70&&recent)||a.cnxEol))pr=1;
+    else if(exploited||crs>=60)pr=2;
+    else if(crs>=40)pr=3;else pr=4;
+    return {p:pr,crs,why,due,kev,exploited,ageD};
+  }
+  const PRI_COL={1:"#b91c1c",2:"#ea580c",3:"#ca8a04",4:"#94a3b8"};
+  function PriorityBadge({a}){
+    const pr=cnxPriority(a);if(!pr||pr.p>2)return null;
+    return <span title={"CNX priority P"+pr.p+": "+pr.why.join(" · ")} style={{fontSize:9,fontWeight:800,color:"#fff",background:PRI_COL[pr.p],borderRadius:3,padding:"1px 6px",flexShrink:0,letterSpacing:"0.3px"}}>{pr.p===1?"P1 ACT NOW":"P2"}</span>;
+  }
+  function CnxRiskPanel(){
+    const rows=advisories.map(a=>({a,pr:cnxPriority(a)})).filter(x=>x.pr);
+    const hot=rows.filter(x=>x.pr.p<=2);
+    const p1=rows.filter(x=>x.pr.p===1).sort((x,y)=>((x.pr.due==null?999:x.pr.due)-(y.pr.due==null?999:y.pr.due))||(y.pr.crs-x.pr.crs));
+    const p2=rows.filter(x=>x.pr.p===2).sort((x,y)=>y.pr.crs-x.pr.crs);
+    const dueSoon=rows.filter(x=>x.pr.kev&&x.pr.due!=null&&x.pr.due<=7&&x.pr.due>=-14);
+    const overdue=dueSoon.filter(x=>x.pr.due<0).length;
+    const isUn=x=>{const k=acks[x.a.id];return !k||!k.assigned_to||k.assigned_to==="Unassigned";};
+    
+    const tiers=["network","server","endpoint","app"].map(t=>({t,n:hot.filter(x=>x.a.cnxTier===t).length}));
+    const maxT=Math.max(1,...tiers.map(x=>x.n));
+    const vend={};hot.forEach(x=>{const v=(x.a.cnxVendors&&x.a.cnxVendors[0])||x.a.vendor||"other";vend[v]=(vend[v]||0)+1;});
+    const topV=Object.entries(vend).sort((a,b)=>b[1]-a[1]).slice(0,6);
+    const card=(label,val,col,sub)=>(<div style={{flex:"1 1 150px",background:"#fff",border:"1px solid #e5e7eb",borderTop:"3px solid "+col,borderRadius:8,padding:"10px 14px"}}>
+      <div style={{fontSize:26,fontWeight:800,color:val>0?col:"#cbd5e1",lineHeight:1.1}}>{val}</div><div style={{fontSize:12,fontWeight:600,color:"#334155"}}>{label}</div>{sub&&<div style={{fontSize:10,color:"#94a3b8"}}>{sub}</div>}</div>);
+    const open=a=>{setSel(a.id);setReadPane("detail");setSideFilter("all");setTab("feed");};
+    const tr=(x,i)=>{const a=x.a,pr=x.pr,k=acks[a.id];return(
+      <tr key={a.id+i} onClick={()=>open(a)} style={{cursor:"pointer",borderBottom:"1px solid #f1f5f9"}}>
+        <td style={{padding:"6px 8px"}}><span style={{background:PRI_COL[pr.p],color:"#fff",borderRadius:3,padding:"1px 6px",fontSize:10,fontWeight:800}}>P{pr.p}</span></td>
+        <td style={{padding:"6px 8px",maxWidth:340}}><div style={{fontWeight:600,fontSize:12,color:"#0f172a"}}>{a.cve||a.id.slice(0,40)}</div><div style={{fontSize:11,color:"#64748b",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.title}</div></td>
+        <td style={{padding:"6px 8px",fontSize:11,textTransform:"capitalize"}}>{(a.cnxVendors&&a.cnxVendors[0])||a.vendor}<div style={{color:CNX_TIER_COLORS[a.cnxTier]||"#6366f1",fontWeight:700,fontSize:10}}>{(a.cnxTier||"").toUpperCase()}</div></td>
+        <td style={{padding:"6px 8px",fontSize:10,color:"#475569"}}>{pr.why.join(" · ")}</td>
+        <td style={{padding:"6px 8px",fontSize:11,fontWeight:700,color:pr.due!=null&&pr.due<=2?"#dc2626":"#475569",whiteSpace:"nowrap"}}>{pr.due==null?"—":pr.due<0?"overdue "+(-pr.due)+"d":pr.due===0?"today":pr.due+"d left"}</td>
+        <td style={{padding:"6px 8px",fontSize:11}}>{statuses[a.id]||"New"}</td>
+        <td style={{padding:"6px 8px",fontSize:11,color:k&&k.assigned_to&&k.assigned_to!=="Unassigned"?"#0369a1":"#dc2626"}}>{k&&k.assigned_to&&k.assigned_to!=="Unassigned"?k.assigned_to:"Unassigned"}</td>
+      </tr>);};
+    const th={textAlign:"left",padding:"6px 8px",fontSize:10,color:"#64748b",letterSpacing:0.5,borderBottom:"2px solid #e2e8f0"};
+    const table=(list,title,col)=>(<div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,marginBottom:14,overflow:"hidden"}}>
+      <div style={{padding:"8px 12px",fontWeight:700,fontSize:13,color:col,borderBottom:"1px solid #f1f5f9"}}>{title} <span style={{color:"#94a3b8",fontWeight:400}}>({list.length})</span></div>
+      {list.length?<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}><thead><tr><th style={th}>PRIORITY</th><th style={th}>ADVISORY</th><th style={th}>VENDOR / TIER</th><th style={th}>WHY</th><th style={th}>KEV DUE</th><th style={th}>STATUS</th><th style={th}>OWNER</th></tr></thead><tbody>{list.slice(0,25).map(tr)}</tbody></table></div>:<div style={{padding:12,fontSize:12,color:"#94a3b8"}}>Nothing in this group.</div>}
+      {list.length>25&&<div style={{padding:"6px 12px",fontSize:11,color:"#94a3b8"}}>Showing the top 25 of {list.length}.</div>}
+    </div>);
+    return(
+      <div className="heatmap-panel">
+        <div style={{padding:"12px 20px",background:"#fff",borderBottom:"1px solid #e8e8e8",flexShrink:0}}>
+          <div style={{fontWeight:700,fontSize:14,marginBottom:4}}>🎯 CNX Risk — what to act on first</div>
+          <div style={{fontSize:11,color:"#888"}}>Open advisories that match the Concentrix inventory, ranked P1 to P4. P1 = exploited or zero-day, high risk score, and new (30 days) or due soon, or end-of-life. Items marked Patched, Accepted Risk or False Positive are left out.</div>
+        </div>
+        <div className="heatmap-scroll">
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:14}}>
+            {card("P1 — act now",p1.length,"#b91c1c","exploited and recent")}
+            {card("KEV due ≤ 7 days",dueSoon.length,"#ea580c",overdue+" already overdue")}
+            {card("P1 with no owner",p1.filter(isUn).length,"#dc2626","needs an assignee")}
+            {card("End-of-life affected",rows.filter(x=>x.a.cnxEol).length,"#7c3aed","cannot be patched")}
+            {card("Old KEV, never triaged",rows.filter(x=>x.pr.kev&&x.pr.due!=null&&x.pr.due<-14).length,"#2563eb","14+ days past due, status New")}
+          </div>
+          <div style={{display:"flex",gap:14,flexWrap:"wrap",marginBottom:14}}>
+            <div style={{flex:"1 1 280px",background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,padding:"10px 14px"}}>
+              <div style={{fontWeight:700,fontSize:12,marginBottom:6}}>P1 + P2 by asset tier</div>
+              {tiers.map(x=>(<div key={x.t} style={{display:"flex",alignItems:"center",gap:8,fontSize:12,marginBottom:4}}><span style={{width:70,color:CNX_TIER_COLORS[x.t]}}>{CNX_TIER_LABELS[x.t]}</span><div style={{flex:1,background:"#f1f5f9",borderRadius:3,height:12}}><div style={{width:(100*x.n/maxT)+"%",background:CNX_TIER_COLORS[x.t],height:12,borderRadius:3}}/></div><b>{x.n}</b></div>))}
+            </div>
+            <div style={{flex:"1 1 280px",background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,padding:"10px 14px"}}>
+              <div style={{fontWeight:700,fontSize:12,marginBottom:6}}>P1 + P2 by vendor</div>
+              {topV.map(([v,n])=>(<div key={v} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"2px 0",borderBottom:"1px solid #f1f5f9"}}><span>{v}</span><b>{n}</b></div>))}
+              {!topV.length&&<div style={{fontSize:12,color:"#94a3b8"}}>No data</div>}
+            </div>
+          </div>
+          {table(p1,"P1 — act now","#b91c1c")}
+          {table(p2,"P2 — exploited or high score, older items","#ea580c")}
+          <div style={{fontSize:11,color:"#94a3b8"}}>Limits: priority is based on vendor and product match plus exploit signals. It does not know our exact versions or which systems face the internet, so confirm exposure before treating an item as confirmed risk.</div>
+        </div>
+      </div>
+    );
+  }
   function CRSBadge({score}){
     if(!score||score<10) return null;
     const label=score>=80?"Critical Risk":score>=60?"High Risk":score>=40?"Medium Risk":"Low Risk";
@@ -1691,7 +1787,7 @@ function Dashboard({onLogout}){
                 {a.cvss?<span style={{background:({"Critical":"#fef2f2","High":"#fff7ed","Medium":"#fefce8","Low":"#f0fdf4"}[a.severity])||"#f5f5f5",color:({"Critical":"#dc2626","High":"#ea580c","Medium":"#ca8a04","Low":"#16a34a"}[a.severity])||"#888",border:`1px solid ${({"Critical":"#fecaca","High":"#fed7aa","Medium":"#fef08a","Low":"#bbf7d0"}[a.severity])||"#e0e0e0"}`,borderRadius:4,padding:"2px 7px",fontSize:10,fontWeight:700}}>CVSS {a.cvss}</span>:<span style={{background:"#f8fafc",color:"#94a3b8",border:"1px dashed #cbd5e1",borderRadius:4,padding:"2px 7px",fontSize:10,fontWeight:600}} title="CVSS pending NVD enrichment">CVSS —</span>}
                 {a.zeroDay&&<ZDBadge/>}
                 {a.isNew&&!ackInfo&&<NewBadge/>}
-                {a.isOEM&&<OEMBadge/>}{a.isResearch&&<ResearchBadge/>}{a.cnxStack&&<CnxStackBadge tier={a.cnxTier}/> }{a.cnxEol&&<EolBadge products={a.cnxEolProducts}/> }<ConfidenceBadge a={a}/>
+                {a.isOEM&&<OEMBadge/>}{a.isResearch&&<ResearchBadge/>}{a.cnxStack&&<CnxStackBadge tier={a.cnxTier}/> }<PriorityBadge a={a}/>{a.cnxEol&&<EolBadge products={a.cnxEolProducts}/> }<ConfidenceBadge a={a}/>
                 {ackInfo&&<AckBadge by={ackInfo.by}/>}
                 <SLABadge advisory={a} statuses={statuses}/>
                 {statusVal&&statusVal!=="New"&&<StatusBadge status={statusVal}/>}
@@ -2228,7 +2324,7 @@ function Dashboard({onLogout}){
               EPSS {a.epss}%
             </span>
           )}
-          {a.isOEM&&<OEMBadge/>}{a.isResearch&&<ResearchBadge/>}{a.cnxStack&&<CnxStackBadge tier={a.cnxTier}/> }{a.cnxEol&&<EolBadge products={a.cnxEolProducts}/> }<ConfidenceBadge a={a}/>
+          {a.isOEM&&<OEMBadge/>}{a.isResearch&&<ResearchBadge/>}{a.cnxStack&&<CnxStackBadge tier={a.cnxTier}/> }<PriorityBadge a={a}/>{a.cnxEol&&<EolBadge products={a.cnxEolProducts}/> }<ConfidenceBadge a={a}/>
           {ackInfo&&<AckBadge by={ackInfo.by}/>}
           {coveredCVEs.has(a.cve||a.id)&&feedTab==="advisories"&&<span className="coverage-badge" title="News articles cover this CVE">📰</span>}
           {ackInfo?.assigned_to&&ackInfo.assigned_to!=="Unassigned"&&(
@@ -2279,6 +2375,7 @@ function Dashboard({onLogout}){
       {id:"cvesearch",label:"CVE Search (NVD)",icon:"🔍",badge:0},
       {id:"feedhealth",label:"Feed Health Monitor",icon:"🩺",badge:0},
       {id:"heatmap",label:"CVE Heatmap",icon:"🗓️",badge:0},
+      {id:"cnxrisk",label:"CNX Risk",icon:"🎯",badge:0},
       {id:"threatmap",label:"Threat Map",icon:"🌍",badge:0},
       {id:"weekly",label:"Weekly Report",icon:"📊",badge:0},
       {id:"archive",label:"Advisory Archive",icon:"🗄️",badge:0},
@@ -4813,6 +4910,7 @@ function Dashboard({onLogout}){
         {tab==="cvesearch"&&<CVESearchPanel/>}
         {tab==="feedhealth"&&<FeedHealthPanel/>}
         {tab==="heatmap"&&<HeatmapPanel advisories={advisories}/>}
+        {tab==="cnxrisk"&&<CnxRiskPanel/>}
         {tab==="threatmap"&&<ThreatHub advisories={advisories}/>}
         {tab==="weekly"&&<WeeklyReportPanel advisories={advisories} emailRecipients={emailRecipients} senderEmail={senderEmail} senderName={senderName}/>}
         {tab==="archive"&&<ArchivePanel/>}
