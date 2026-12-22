@@ -1484,7 +1484,7 @@ function Dashboard({onLogout}){
     let pr;
     if(exploited&&((crs>=70&&recent)||a.cnxEol))pr=1;
     else if(exploited||crs>=60)pr=2;
-    else if(crs>=40)pr=3;else pr=4;
+    else if(crs>=40||a.cnxEol)pr=3;else pr=4;
     return {p:pr,crs,why,due,kev,exploited,ageD};
   }
   const PRI_COL={1:"#b91c1c",2:"#ea580c",3:"#ca8a04",4:"#94a3b8"};
