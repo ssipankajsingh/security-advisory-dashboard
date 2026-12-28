@@ -3478,7 +3478,7 @@ function Dashboard({onLogout}){
       <div className="read-pane" style={{display:"flex",flexDirection:"column",height:"100%"}}>
         <div className="read-pane-header"><div style={{fontWeight:700,fontSize:15}}>🗄️ Advisory Archive</div></div>
         <div style={{background:"#eff6ff",borderBottom:"1px solid #bfdbfe",padding:"10px 20px",fontSize:12,color:"#1e40af",flexShrink:0}}>
-          Archived advisories — older than 14 days, within 1-year retention. Fully searchable and exportable.
+          Archived advisories — first fetched more than 30 days ago (KEV and zero-day items stay in the main feed longer), kept for 1 year. Shows the newest items only; search and CSV cover what is shown.
         </div>
         <div style={{padding:"10px 14px",borderBottom:"1px solid #f0f0f0",display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",flexShrink:0}}>
           <input placeholder="Search ID, title, CVE, vendor..." value={archSearch||""} onChange={e=>setArchSearch(e.target.value)}
@@ -3499,7 +3499,7 @@ function Dashboard({onLogout}){
             <span style={{color:"#ea580c",fontWeight:600}}>{high} High</span>
             <span style={{color:"#7c3aed",fontWeight:600}}>{zd} Zero-Days</span>
             {cnx>0&&<span style={{color:"#0891b2",fontWeight:600}}>{cnx} CNX</span>}
-            <span>{archSearch?`${archFiltered.length} of ${items.length}`:items.length} total</span>
+            <span>{archSearch?`${archFiltered.length} of ${items.length}`:items.length}{items.length>=500?"+":""} {items.length>=500?"shown (list is capped)":"total"}</span>
           </div>
         </div>
         <div style={{display:"grid",gridTemplateColumns:sel?"1fr 1fr":"1fr",flex:1,overflow:"hidden"}}>
