@@ -3436,6 +3436,7 @@ function Dashboard({onLogout}){
     const [archSearch,setArchSearch]=React.useState("");
     const [q,setQ]=React.useState("");
     const [total,setTotal]=React.useState(0);
+    const [err,setErr]=React.useState("");
     const PAGE=200;
     React.useEffect(()=>{const t=setTimeout(()=>setQ(archSearch.trim()),400);return()=>clearTimeout(t);},[archSearch]);
     const load=React.useCallback(async(more)=>{
@@ -3445,12 +3446,19 @@ function Dashboard({onLogout}){
         const p=new URLSearchParams({limit:PAGE,offset:off,days});
         if(severity)p.set("severity",severity);
         if(q.length>=2)p.set("q",q);
-        const r=await fetch(`${PROXY_URL}/archive?${p}`,{headers:getAuthHeader()});
-        const d=await r.json();
+        let d=null;
+        for(let k=0;k<2&&!d;k++){
+          try{
+            const r=await fetch(`${PROXY_URL}/archive?${p}`,{headers:getAuthHeader()});
+            if(!r.ok)throw new Error("HTTP "+r.status);
+            d=await r.json();
+          }catch(e){ if(k===0)await new Promise(res=>setTimeout(res,2500)); else throw e; }
+        }
+        setErr("");
         const got=d.advisories||[];
         setItems(more?[...items,...got]:got);
         setTotal(typeof d.total==="number"?d.total:(more?items.length:0)+got.length);
-      }catch(e){console.error(e);}
+      }catch(e){console.error(e);setErr("Archive is slow or unreachable. Press Refresh to retry.");}
       setLoading(false);
     },[days,severity,q,items]);
     React.useEffect(()=>{load(false);},[days,severity,q]); // eslint-disable-line
@@ -3508,7 +3516,8 @@ function Dashboard({onLogout}){
         </div>
         <div style={{display:"grid",gridTemplateColumns:sel?"1fr 1fr":"1fr",flex:1,overflow:"hidden"}}>
           <div style={{overflowY:"auto",borderRight:sel?"1px solid #f0f0f0":"none"}}>
-            {loading&&items.length===0&&<div style={{padding:32,textAlign:"center",color:"#aaa",fontSize:13}}>Loading archive…</div>}
+            {loading&&items.length===0&&<div style={{padding:32,textAlign:"center",color:"#aaa",fontSize:13}}>Loading archive… (first load can take a few seconds)</div>}
+            {!loading&&err&&<div style={{padding:16,textAlign:"center",color:"#b91c1c",fontSize:12}}>{err}</div>}
             {!loading&&archFiltered.length===0&&<div style={{padding:32,textAlign:"center",color:"#aaa",fontSize:13}}>{archSearch?"No archived advisories match your search.":"No archived advisories found."}</div>}
             {archFiltered.map(a=>(
               <div key={a.id} onClick={()=>setSel(sel?.id===a.id?null:a)}
