@@ -1434,6 +1434,9 @@ function Dashboard({onLogout}){
 
   // ── Bulk triage of old KEV backlog (state lives in App so it survives re-renders) ──
   const [cnxCard,setCnxCard]=useState(null);const [cnxTierF,setCnxTierF]=useState("All");
+  // Host inventory counts (from an uploaded CrowdStrike host export). Stored only in this browser, counts only.
+  const [assets,setAssetsS]=useState(()=>{try{return JSON.parse(localStorage.getItem("cnx_assets_v1")||"null");}catch(e){return null;}});
+  const [assetMsg,setAssetMsg]=useState("");
   const [bulk,setBulk]=useState({vendor:"All",status:"",note:"",busy:false,msg:""});
   const bulkSet=o=>setBulk(b=>({...b,...o}));
   async function runBulk(list){
@@ -1459,6 +1462,81 @@ function Dashboard({onLogout}){
       setAcks(p=>{const n={...p};okIds.forEach(id=>{n[id]={...(n[id]||{}),by,at,note,assigned_to:(n[id]&&n[id].assigned_to)||""};});return n;});
     }
     bulkSet({busy:false,note:"",msg:done+" items marked "+status+(failed?"; "+failed+" could not be saved (reload to see what saved)":"")+"."});
+  }
+  // ── HOST INVENTORY (OS-level exposure) ─────────────────────────────────────
+  // Reads a host export, keeps only counts by platform / OS version / type. Hostnames, IPs, MACs, serials
+  // and user names are never read into memory beyond the row being counted, and are not stored.
+  function parseDelimited(text){
+    const first=text.split(/\r?\n/,1)[0]||"";
+    const d=first.includes("\t")?"\t":",";
+    const out=[];let row=[],cur="",q=false;
+    for(let i=0;i<text.length;i++){
+      const c=text[i];
+      if(q){ if(c==='"'){ if(text[i+1]==='"'){cur+='"';i++;} else q=false; } else cur+=c; }
+      else if(c==='"')q=true;
+      else if(c===d){row.push(cur);cur="";}
+      else if(c==="\n"||c==="\r"){ if(c==="\r"&&text[i+1]==="\n")i++; row.push(cur);cur=""; if(row.length>1||row[0]!=="")out.push(row); row=[]; }
+      else cur+=c;
+    }
+    if(cur!==""||row.length){row.push(cur);out.push(row);}
+    return out;
+  }
+  function buildAssets(text){
+    const rows=parseDelimited(text);
+    if(rows.length<2)throw new Error("The file has no data rows.");
+    const h=rows[0].map(x=>x.trim().toLowerCase());
+    const iP=h.indexOf("platform"),iO=h.indexOf("os version"),iT=h.indexOf("type"),iL=h.indexOf("last seen");
+    if(iP<0||iO<0)throw new Error("Could not find the Platform and OS Version columns. Use the CrowdStrike host export.");
+    const agg={};let total=0,stale=0;
+    for(let i=1;i<rows.length;i++){
+      const r=rows[i];if(!r||r.length<=iO)continue;
+      total++;
+      if(iL>=0){const t=new Date(r[iL]).getTime();if(!isNaN(t)&&Date.now()-t>30*864e5){stale++;continue;}}
+      const k=[(r[iP]||"").trim(),(r[iO]||"").trim(),iT>=0?(r[iT]||"").trim():""].join("|");
+      agg[k]=(agg[k]||0)+1;
+    }
+    const list=Object.entries(agg).map(([k,n])=>{const [p,os,t]=k.split("|");return {p,os,t,n};});
+    return {at:new Date().toISOString(),total,stale,active:total-stale,rows:list};
+  }
+  function setAssets(v){setAssetsS(v);try{if(v)localStorage.setItem("cnx_assets_v1",JSON.stringify(v));else localStorage.removeItem("cnx_assets_v1");}catch(e){}}
+  function onAssetFile(f){
+    if(!f)return;
+    const rd=new FileReader();
+    rd.onload=()=>{try{const a=buildAssets(String(rd.result||""));setAssets(a);setAssetMsg("Loaded "+a.active+" active hosts ("+a.stale+" not seen in 30 days were left out). Raw rows were not kept.");}catch(e){setAssetMsg("Could not read the file: "+e.message);}};
+    rd.onerror=()=>setAssetMsg("Could not read the file.");
+    rd.readAsText(f);
+  }
+  const OS_EOL=[
+    [/windows (xp|vista|7|8|8\.1)\b/i,"Windows 7/8 era (ended 2020-2023)"],
+    [/windows 10/i,"Windows 10 (standard support ended Oct 2025)"],
+    [/server 2003|server 2008|server 2012/i,"Windows Server 2012 or older (ended)"],
+    [/centos(?!.*stream)/i,"CentOS (6/7/8 ended)"],
+    [/ubuntu\D*(14|16|18)\./i,"Ubuntu 14/16/18.04 (standard support ended)"],
+    [/(rhel|red hat)\D*(5|6|7)\b/i,"RHEL 5/6/7 (ended)"],
+    [/debian\D*(8|9|10)\b/i,"Debian 10 or older (ended)"],
+  ];
+  function osEol(os){for(const [re,l] of OS_EOL)if(re.test(os||""))return l;return null;}
+  // Hosts (counts) that could run the product named in an advisory. Only Windows, Linux and macOS are
+  // measurable from a host list; anything else returns null.
+  function assetHits(a){
+    if(!assets||!a)return null;
+    const txt=((a.title||"")+" "+(a.products||[]).join(" ")+" "+(a.affected_versions||[]).join(" ")).toLowerCase();
+    const ven=(a.cnxVendors||[]).join(" ").toLowerCase();
+    const sum=(f)=>assets.rows.filter(f).reduce((n,x)=>n+x.n,0);
+    const isW=r=>/windows/i.test(r.p)||/windows/i.test(r.os);
+    if(/microsoft/.test(ven)&&/windows|win32|ntfs|bitlocker|hyper-v|lsass|schannel|smb|rdp|remote desktop|kernel/.test(txt)){
+      const vers=[["server 2025","2025"],["server 2022","2022"],["server 2019","2019"],["server 2016","2016"],["server 2012","2012"],["server 2008","2008"],["windows 11","windows 11"],["windows 10","windows 10"]].filter(v=>txt.includes(v[0]));
+      if(vers.length){const n=sum(r=>isW(r)&&vers.some(v=>r.os.toLowerCase().includes(v[1])));return {n,basis:"Windows hosts on "+vers.map(v=>v[0]).join(", ")};}
+      return {n:sum(isW),basis:"all Windows hosts (advisory names no version)"};
+    }
+    if(/linux|red hat|ubuntu|debian|suse|centos/.test(ven)||/\blinux\b|ubuntu|debian|rhel|red hat|centos|suse/.test(txt)){
+      const ds=[["ubuntu","ubuntu"],["debian","debian"],["red hat","red hat|rhel"],["centos","centos"],["suse","suse|sles"]].filter(d=>txt.includes(d[0])||(d[0]==="red hat"&&/rhel/.test(txt)));
+      const isL=r=>/linux/i.test(r.p)||/ubuntu|debian|red hat|rhel|centos|suse|amazon|oracle linux|rocky|alma/i.test(r.os);
+      if(ds.length){return {n:sum(r=>isL(r)&&ds.some(d=>new RegExp(d[1],"i").test(r.os))),basis:"Linux hosts on "+ds.map(d=>d[0]).join(", ")};}
+      return {n:sum(isL),basis:"all Linux hosts (distribution not named)"};
+    }
+    if(/apple/.test(ven)&&/macos|mac os/.test(txt))return {n:sum(r=>/mac/i.test(r.p)||/mac/i.test(r.os)),basis:"macOS hosts"};
+    return null;
   }
   // ── CNX RISK PRIORITY (P1–P4) ───────────────────────────────────────────────
   // Only for advisories that hit the CNX inventory and are still open. Ranks advisories by vendor match,
@@ -1544,13 +1622,14 @@ function Dashboard({onLogout}){
         <td style={{padding:"6px 8px",fontSize:11,textTransform:"capitalize"}}>{(a.cnxVendors&&a.cnxVendors[0])||a.vendor}<div style={{color:CNX_TIER_COLORS[a.cnxTier]||"#6366f1",fontWeight:700,fontSize:10}}>{(a.cnxTier||"").toUpperCase()}</div></td>
         <td style={{padding:"6px 8px",fontSize:10,color:"#475569"}}>{pr.why.join(" · ")}</td>
         <td title={"SLA "+pr.slaDays+" days for P"+pr.p+(pr.due!=null?"; deadline is the CISA KEV due date":"")} style={{padding:"6px 8px",fontSize:11,fontWeight:700,color:pr.slaLeft!=null&&pr.slaLeft<=2?"#dc2626":"#475569",whiteSpace:"nowrap"}}>{pr.slaLeft==null?"—":pr.slaLeft<0?"late "+(-pr.slaLeft)+"d":pr.slaLeft===0?"due today":pr.slaLeft+"d left"}</td>
+        {(()=>{const h=assetHits(a);return <td title={h?"Estimated from the OS of "+h.basis+". Product-level match only; versions are not compared.":(assets?"Not measurable from a host list (not an operating-system issue)":"Upload a host export to see this")} style={{padding:"6px 8px",fontSize:11,color:h&&h.n>0?"#b91c1c":"#94a3b8",fontWeight:h&&h.n>0?700:400}}>{h?h.n:"—"}</td>;})()}
         <td style={{padding:"6px 8px",fontSize:11}}>{statuses[a.id]||"New"}</td>
         <td style={{padding:"6px 8px",fontSize:11,color:k&&k.assigned_to&&k.assigned_to!=="Unassigned"?"#0369a1":"#dc2626"}}>{k&&k.assigned_to&&k.assigned_to!=="Unassigned"?k.assigned_to:"Unassigned"}</td>
       </tr>);};
     const th={textAlign:"left",padding:"6px 8px",fontSize:10,color:"#64748b",letterSpacing:0.5,borderBottom:"2px solid #e2e8f0"};
     const table=(list,title,col,lim=25)=>(<div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,marginBottom:14,overflow:"hidden"}}>
       <div style={{padding:"8px 12px",fontWeight:700,fontSize:13,color:col,borderBottom:"1px solid #f1f5f9"}}>{title} <span style={{color:"#94a3b8",fontWeight:400}}>({list.length})</span></div>
-      {list.length?<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}><thead><tr><th style={th}>PRIORITY</th><th style={th}>ADVISORY</th><th style={th}>VENDOR / TIER</th><th style={th}>WHY</th><th style={th}>SLA</th><th style={th}>STATUS</th><th style={th}>OWNER</th></tr></thead><tbody>{list.slice(0,lim).map(tr)}</tbody></table></div>:<div style={{padding:12,fontSize:12,color:"#94a3b8"}}>Nothing in this group.</div>}
+      {list.length?<div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse"}}><thead><tr><th style={th}>PRIORITY</th><th style={th}>ADVISORY</th><th style={th}>VENDOR / TIER</th><th style={th}>WHY</th><th style={th}>SLA</th><th style={th}>HOSTS</th><th style={th}>STATUS</th><th style={th}>OWNER</th></tr></thead><tbody>{list.slice(0,lim).map(tr)}</tbody></table></div>:<div style={{padding:12,fontSize:12,color:"#94a3b8"}}>Nothing in this group.</div>}
       {list.length>lim&&<div style={{padding:"6px 12px",fontSize:11,color:"#94a3b8"}}>Showing the top {lim} of {list.length}.</div>}
     </div>);
     return(
@@ -1592,6 +1671,28 @@ function Dashboard({onLogout}){
             </div>))}
             <div style={{fontSize:10,color:"#94a3b8",marginTop:4}}>The clock starts at the publish date; for CISA KEV items the CISA due date is the deadline. Only items still open are counted, so the closed numbers above show progress.</div>
           </div>
+          {(()=>{
+            const eolMap={};if(assets)assets.rows.forEach(r=>{const l=osEol(r.os);if(l)eolMap[l]=(eolMap[l]||0)+r.n;});
+            const eolList=Object.entries(eolMap).sort((x,y)=>y[1]-x[1]);const eolN=eolList.reduce((n,x)=>n+x[1],0);
+            const byP={};if(assets)assets.rows.forEach(r=>{const k=r.p||"Other";byP[k]=(byP[k]||0)+r.n;});
+            return(<div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,padding:"10px 14px",marginBottom:14}}>
+              <div style={{display:"flex",justifyContent:"space-between",flexWrap:"wrap",gap:8,alignItems:"center",marginBottom:6}}>
+                <span style={{fontWeight:700,fontSize:12}}>Our hosts — exposure by operating system</span>
+                <span style={{display:"flex",gap:8,alignItems:"center"}}>
+                  <label style={{padding:"4px 12px",borderRadius:4,background:"#0e7490",color:"#fff",fontSize:12,cursor:"pointer",fontWeight:600}}>{assets?"Replace host export":"Upload host export (CSV)"}<input type="file" accept=".csv,.tsv,.txt" style={{display:"none"}} onChange={e=>{onAssetFile(e.target.files[0]);e.target.value="";}}/></label>
+                  {assets&&<button onClick={()=>{if(window.confirm("Remove the saved host counts from this browser?")){setAssets(null);setAssetMsg("Removed.");}}} style={{padding:"4px 10px",borderRadius:4,border:"1px solid #cbd5e1",background:"#fff",fontSize:12,cursor:"pointer"}}>Remove</button>}
+                </span>
+              </div>
+              {!assets&&<div style={{fontSize:12,color:"#64748b"}}>Upload the CrowdStrike host list. It is read in this browser only. Only counts by platform and OS version are kept — hostnames, IPs, MAC addresses, serial numbers and user names are ignored and not saved.</div>}
+              {assets&&<div>
+                <div style={{fontSize:12,color:"#334155",marginBottom:6}}><b>{assets.active}</b> active hosts{Object.keys(byP).length?" — "+Object.entries(byP).sort((x,y)=>y[1]-x[1]).map(([k,n])=>k+" "+n).join(" · "):""} <span style={{color:"#94a3b8"}}>(file loaded {new Date(assets.at).toLocaleDateString("en-IN")}; {assets.stale} hosts unseen for 30+ days left out)</span></div>
+                <div style={{fontWeight:700,fontSize:12,color:eolN?"#7c3aed":"#16a34a"}}>{eolN?eolN+" hosts run an operating system past end of support":"No hosts on an end-of-support operating system"}</div>
+                {eolList.map(([l,n])=>(<div key={l} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"2px 0",borderBottom:"1px solid #f1f5f9"}}><span>{l}</span><b>{n}</b></div>))}
+                <div style={{fontSize:10,color:"#94a3b8",marginTop:4}}>The HOSTS column below counts hosts running the operating system an advisory names (Windows, Linux, macOS). It does not compare version numbers or patch levels, and applications such as Citrix or Cisco cannot be measured from a host list.</div>
+              </div>}
+              {assetMsg&&<div style={{fontSize:12,color:assetMsg.startsWith("Could")?"#b91c1c":"#166534",marginTop:6}}>{assetMsg}</div>}
+            </div>);
+          })()}
           <div style={{display:"flex",gap:14,flexWrap:"wrap",marginBottom:14}}>
             <div style={{flex:"1 1 280px",background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,padding:"10px 14px"}}>
               <div style={{fontWeight:700,fontSize:12,marginBottom:6}}>P1 + P2 by asset tier</div>
