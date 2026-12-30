@@ -1476,7 +1476,7 @@ function Dashboard({onLogout}){
     const crs=computeCRS(a);
     const ageD=(Date.now()-new Date(a.published||0).getTime())/86400000;
     const due=kevDaysLeft(a);
-    const recent=ageD<=30||(due!==null&&due>=-14&&due<=14);
+    const recent=due!==null?(due>=-14):ageD<=30;   // KEV: CISA due date decides; the feed's publish date can be refreshed by updates
     const why=[];
     if(kev)why.push("Actively exploited (CISA KEV)");else if(a.zeroDay)why.push("Zero-day");else if(activeX)why.push("Exploitation seen (CISA SSVC)");
     if(ransom)why.push("Used in ransomware");
