@@ -1494,8 +1494,8 @@ function Dashboard({onLogout}){
     const SLA_D={1:7,2:30,3:90,4:180};
     const t0=new Date(a.published||a.fetched_at||"").getTime();
     let slaLeft=null;
-    if(!isNaN(t0)){let end=t0+SLA_D[pr]*864e5;if(due!==null)end=Math.min(end,Date.now()+due*864e5);slaLeft=Math.ceil((end-Date.now())/864e5);}
-    else if(due!==null)slaLeft=due;
+    if(due!==null)slaLeft=due;   // KEV: the CISA due date is the deadline
+    else if(!isNaN(t0))slaLeft=Math.ceil((t0+SLA_D[pr]*864e5-Date.now())/864e5);
     return {p:pr,crs,why,due,kev,exploited,ageD,ransom,poc,activeX,slaLeft,slaDays:SLA_D[pr]};
   }
   const PRI_COL={1:"#b91c1c",2:"#ea580c",3:"#ca8a04",4:"#94a3b8"};
@@ -1543,7 +1543,7 @@ function Dashboard({onLogout}){
         <td style={{padding:"6px 8px",maxWidth:340}}><div style={{fontWeight:600,fontSize:12,color:"#0f172a"}}>{a.cve||a.id.slice(0,40)}</div><div style={{fontSize:11,color:"#64748b",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.title}</div></td>
         <td style={{padding:"6px 8px",fontSize:11,textTransform:"capitalize"}}>{(a.cnxVendors&&a.cnxVendors[0])||a.vendor}<div style={{color:CNX_TIER_COLORS[a.cnxTier]||"#6366f1",fontWeight:700,fontSize:10}}>{(a.cnxTier||"").toUpperCase()}</div></td>
         <td style={{padding:"6px 8px",fontSize:10,color:"#475569"}}>{pr.why.join(" · ")}</td>
-        <td title={"SLA "+pr.slaDays+" days for P"+pr.p+(pr.due!=null?"; CISA KEV due date applies":"")} style={{padding:"6px 8px",fontSize:11,fontWeight:700,color:pr.slaLeft!=null&&pr.slaLeft<=2?"#dc2626":"#475569",whiteSpace:"nowrap"}}>{pr.slaLeft==null?"—":pr.slaLeft<0?"late "+(-pr.slaLeft)+"d":pr.slaLeft===0?"due today":pr.slaLeft+"d left"}</td>
+        <td title={"SLA "+pr.slaDays+" days for P"+pr.p+(pr.due!=null?"; deadline is the CISA KEV due date":"")} style={{padding:"6px 8px",fontSize:11,fontWeight:700,color:pr.slaLeft!=null&&pr.slaLeft<=2?"#dc2626":"#475569",whiteSpace:"nowrap"}}>{pr.slaLeft==null?"—":pr.slaLeft<0?"late "+(-pr.slaLeft)+"d":pr.slaLeft===0?"due today":pr.slaLeft+"d left"}</td>
         <td style={{padding:"6px 8px",fontSize:11}}>{statuses[a.id]||"New"}</td>
         <td style={{padding:"6px 8px",fontSize:11,color:k&&k.assigned_to&&k.assigned_to!=="Unassigned"?"#0369a1":"#dc2626"}}>{k&&k.assigned_to&&k.assigned_to!=="Unassigned"?k.assigned_to:"Unassigned"}</td>
       </tr>);};
@@ -1590,7 +1590,7 @@ function Dashboard({onLogout}){
               <div style={{flex:1,background:"#fee2e2",borderRadius:3,height:12,minWidth:80}}><div style={{width:r.ok+"%",background:"#16a34a",height:12,borderRadius:3}}/></div>
               <span style={{width:170,textAlign:"right"}}><b>{r.ok}%</b> on time · {r.b} of {r.open} late</span>
             </div>))}
-            <div style={{fontSize:10,color:"#94a3b8",marginTop:4}}>The clock starts at the publish date; a CISA KEV due date is used when it is earlier. Only items still open are counted, so the closed numbers above show progress.</div>
+            <div style={{fontSize:10,color:"#94a3b8",marginTop:4}}>The clock starts at the publish date; for CISA KEV items the CISA due date is the deadline. Only items still open are counted, so the closed numbers above show progress.</div>
           </div>
           <div style={{display:"flex",gap:14,flexWrap:"wrap",marginBottom:14}}>
             <div style={{flex:"1 1 280px",background:"#fff",border:"1px solid #e5e7eb",borderRadius:8,padding:"10px 14px"}}>
