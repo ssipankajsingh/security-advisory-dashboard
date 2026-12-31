@@ -1172,7 +1172,7 @@ function Dashboard({onLogout}){
     if(!autoRefresh)return;
     const ms=INTERVALS[refreshInterval];
     setNextRefresh(Date.now()+ms);
-    timerRef.current=setInterval(()=>doRefresh(false),ms);
+    timerRef.current=setInterval(()=>{if(document.hidden)return;doRefresh(false);},ms);   // no downloads for background tabs
     return()=>clearInterval(timerRef.current);
   },[autoRefresh,refreshInterval]);
 
